@@ -8,6 +8,7 @@ namespace AutoEmailer
     {
         public string Id { get; set; } = "";
         public SmtpConfig SmtpConfig { get; set; } = new SmtpConfig();
+        public string SubjectTemplate { get; set; } = "";
         public string HtmlTemplate { get; set; } = "<h1>Hello,</h1><p>Please find attached your documents.</p>";
         public string CC { get; set; } = "";
         public string BCC { get; set; } = "";

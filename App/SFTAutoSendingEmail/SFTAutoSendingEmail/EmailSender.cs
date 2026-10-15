@@ -89,11 +89,14 @@ namespace AutoEmailer
                             }
                         }
 
-                        message.Subject = "Your Documents from Sage X3";
+                        var groupEmails = group.ToList();
+                        var filePaths = groupEmails.Select(d => d.FilePath).ToList();
+
+                        message.Subject = SubjectFormatter.Format(profile, group.Key.EmailAddress, filePaths, groupEmails);
 
                         var builder = new BodyBuilder();
                         
-                        string body = profile.HtmlTemplate.Replace("{CustomerEmail}", group.Key.EmailAddress);
+                        string body = SubjectFormatter.FormatBody(profile, group.Key.EmailAddress, filePaths, groupEmails);
 
                         builder.HtmlBody = body;
 

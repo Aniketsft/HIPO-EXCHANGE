@@ -6,72 +6,232 @@ using System.Text.Json;
 
 namespace AutoEmailer
 {
+    public enum LicenseState
+    {
+        Valid,
+        Missing,
+        Corrupted,
+        Expired,
+        Premature,
+        ClockRollbackDetected
+    }
+
+    public class LicenseDetails
+    {
+        public string TenantId { get; set; } = "";
+        public string PlanCode { get; set; } = "";
+        public int MaxUsers { get; set; }
+        public int MaxCompanies { get; set; }
+        public DateTime ExpiryDate { get; set; }
+        public DateTime IssuedAt { get; set; }
+        public int DaysRemaining => (int)Math.Max(0, (ExpiryDate - DateTime.UtcNow).TotalDays);
+    }
+
+    public class LicenseValidationResult
+    {
+        public LicenseState State { get; set; }
+        public string Message { get; set; } = "";
+        public LicenseDetails? Details { get; set; }
+        public bool IsValid => State == LicenseState.Valid;
+    }
+
     public static class LicenseValidator
     {
-        public static void Validate()
+        public const string EmbeddedPublicKeyPem = @"-----BEGIN RSA PUBLIC KEY-----
+MIIBCgKCAQEAzhh1XOnwHHqzDXCFtuWXU7FgVzEA57g1vrfw4+QeQWmOSHVoLAlS
+h6zXLHikCH2pHxDSuSi2Sy8iG9Nnv5D4NyJVgNqlnu6nue2YdjQkIUFxqqKMks4G
+OFc0dOv+/5lHSWMhFj2NutBiLHLY1Se/ttiHmPjFdF6uztlExaSjsGh2KH8BbY75
+mj62hqYHxiTVWxP0Jswo7mWyfcAe2MM7FsPeYdtw3hp80uxSbxNUSJAQ5T2FDjvZ
+NuXdhOdpsp9QZh7ZkQDFHB0lANqpSOT1vEYBOT5jebxw6i5tVwNLXSOjmUjrmEcf
+PGq7dL9KeeD5O/ChSRh7PPan64Ea6qmzXQIDAQAB
+-----END RSA PUBLIC KEY-----";
+
+        public static string ResolvePublicKeyPem()
         {
             string basePath = AppDomain.CurrentDomain.BaseDirectory;
             string publicKeyFile = Path.Combine(basePath, "rsa_public.pem");
-            string licenseFile = Path.Combine(basePath, "license.key");
-
-            if (!File.Exists(publicKeyFile))
+            if (File.Exists(publicKeyFile))
             {
-                throw new Exception("License public key (rsa_public.pem) not found. Application cannot start.");
+                try
+                {
+                    return File.ReadAllText(publicKeyFile);
+                }
+                catch
+                {
+                    // Fallback to embedded key on disk read failure
+                }
+            }
+            return EmbeddedPublicKeyPem;
+        }
+
+        public static LicenseValidationResult ValidateTokenString(string token, string? customPublicKeyPem = null)
+        {
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                return new LicenseValidationResult
+                {
+                    State = LicenseState.Missing,
+                    Message = "License token is empty."
+                };
             }
 
-            if (!File.Exists(licenseFile))
-            {
-                throw new Exception("License token file (license.key) not found. Application cannot start.");
-            }
-
-            string token = File.ReadAllText(licenseFile).Trim();
+            token = token.Trim();
             var parts = token.Split('.');
             if (parts.Length != 2)
             {
-                throw new Exception("Invalid license format. Expected base64Payload.base64Signature");
+                return new LicenseValidationResult
+                {
+                    State = LicenseState.Corrupted,
+                    Message = "Invalid license format. Expected payload.signature"
+                };
             }
 
             string payloadBase64 = parts[0];
             string signatureBase64 = parts[1];
 
-            // Verify Signature
-            string publicKeyPem = File.ReadAllText(publicKeyFile);
-            using var rsa = RSA.Create();
-            rsa.ImportFromPem(publicKeyPem);
-
-            byte[] rawPayloadBytes = Convert.FromBase64String(payloadBase64);
-            byte[] signatureBytes = Convert.FromBase64String(signatureBase64);
-
-            bool isValid = rsa.VerifyData(rawPayloadBytes, signatureBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            if (!isValid)
+            byte[] rawPayloadBytes;
+            byte[] signatureBytes;
+            try
             {
-                throw new Exception("License signature is invalid or corrupted.");
+                rawPayloadBytes = Convert.FromBase64String(payloadBase64);
+                signatureBytes = Convert.FromBase64String(signatureBase64);
+            }
+            catch
+            {
+                return new LicenseValidationResult
+                {
+                    State = LicenseState.Corrupted,
+                    Message = "License payload contains invalid Base64 characters."
+                };
             }
 
-            // Verify Expiry
-            string payloadJson = Encoding.UTF8.GetString(rawPayloadBytes);
-            using var doc = JsonDocument.Parse(payloadJson);
-            
-            if (doc.RootElement.TryGetProperty("expiryDate", out JsonElement expiryElement))
+            string publicKeyPem = customPublicKeyPem ?? ResolvePublicKeyPem();
+            try
             {
-                if (DateTime.TryParse(expiryElement.GetString(), out DateTime expiryDate))
+                using var rsa = RSA.Create();
+                rsa.ImportFromPem(publicKeyPem);
+
+                bool isValid = rsa.VerifyData(rawPayloadBytes, signatureBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                if (!isValid)
                 {
-                    if (DateTime.UtcNow > expiryDate)
+                    return new LicenseValidationResult
                     {
-                        throw new Exception($"License expired on {expiryDate:yyyy-MM-dd}.");
-                    }
-                }
-                else
-                {
-                    throw new Exception("Invalid expiry date format in license.");
+                        State = LicenseState.Corrupted,
+                        Message = "License digital signature is invalid or modified."
+                    };
                 }
             }
-            else
+            catch (Exception ex)
             {
-                throw new Exception("License does not contain an expiry date.");
+                return new LicenseValidationResult
+                {
+                    State = LicenseState.Corrupted,
+                    Message = $"Cryptographic verification failed: {ex.Message}"
+                };
             }
-            
-            // License is perfectly valid and not expired!
+
+            // Parse and validate payload
+            try
+            {
+                string payloadJson = Encoding.UTF8.GetString(rawPayloadBytes);
+                using var doc = JsonDocument.Parse(payloadJson);
+                var root = doc.RootElement;
+
+                var details = new LicenseDetails();
+
+                if (root.TryGetProperty("tenantId", out var tenantElem))
+                    details.TenantId = tenantElem.GetString() ?? "";
+
+                if (root.TryGetProperty("planCode", out var planElem))
+                    details.PlanCode = planElem.GetString() ?? "";
+
+                if (root.TryGetProperty("maxUsers", out var usersElem) && usersElem.TryGetInt32(out int users))
+                    details.MaxUsers = users;
+
+                if (root.TryGetProperty("maxCompanies", out var compElem) && compElem.TryGetInt32(out int companies))
+                    details.MaxCompanies = companies;
+
+                if (root.TryGetProperty("issuedAt", out var issuedElem) && DateTime.TryParse(issuedElem.GetString(), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var issued))
+                    details.IssuedAt = issued;
+
+                if (!root.TryGetProperty("expiryDate", out var expiryElem) || !DateTime.TryParse(expiryElem.GetString(), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var expiry))
+                {
+                    return new LicenseValidationResult
+                    {
+                        State = LicenseState.Corrupted,
+                        Message = "License does not contain a valid expiry date."
+                    };
+                }
+                details.ExpiryDate = expiry;
+
+                // Enforce Expiration in UTC
+                var now = DateTime.UtcNow;
+                if (now > details.ExpiryDate)
+                {
+                    return new LicenseValidationResult
+                    {
+                        State = LicenseState.Expired,
+                        Message = $"License expired on {details.ExpiryDate:yyyy-MM-dd}.",
+                        Details = details
+                    };
+                }
+
+                return new LicenseValidationResult
+                {
+                    State = LicenseState.Valid,
+                    Message = "License is VALID.",
+                    Details = details
+                };
+            }
+            catch (Exception ex)
+            {
+                return new LicenseValidationResult
+                {
+                    State = LicenseState.Corrupted,
+                    Message = $"Failed to parse license payload: {ex.Message}"
+                };
+            }
+        }
+
+        public static LicenseValidationResult TryValidate()
+        {
+            string basePath = AppDomain.CurrentDomain.BaseDirectory;
+            string licenseFile = Path.Combine(basePath, "license.key");
+
+            if (!File.Exists(licenseFile))
+            {
+                return new LicenseValidationResult
+                {
+                    State = LicenseState.Missing,
+                    Message = "No license installed. Please upload your license file in the Licensing tab to activate."
+                };
+            }
+
+            try
+            {
+                string token = File.ReadAllText(licenseFile).Trim();
+                return ValidateTokenString(token);
+            }
+            catch (Exception ex)
+            {
+                return new LicenseValidationResult
+                {
+                    State = LicenseState.Corrupted,
+                    Message = $"Error reading license file: {ex.Message}"
+                };
+            }
+        }
+
+        /// <summary>
+        /// Backward-compatible method that throws an exception if the license is not valid.
+        /// </summary>
+        public static void Validate()
+        {
+            var result = TryValidate();
+            if (!result.IsValid)
+            {
+                throw new Exception(result.Message);
+            }
         }
     }
 }

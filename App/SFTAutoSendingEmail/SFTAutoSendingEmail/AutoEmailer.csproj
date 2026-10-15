@@ -1,9 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <AssemblyName>HipoExchange</AssemblyName>
-    <Title>HipoExchange</Title>
-    <OutputType>Exe</OutputType>
+    <AssemblyName>HIPODocs</AssemblyName>
+    <Title>HIPO Docs</Title>
+    <Product>HIPO Docs</Product>
+    <Company>HIPO</Company>
+    <Description>HIPO Docs - Dynamic Email Engine for Sage X3</Description>
+    <Copyright>Copyright © 2026 HIPO</Copyright>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <ApplicationIcon>..\..\..\Icon\app_icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
@@ -17,6 +26,12 @@
     <PackageReference Include="PdfPig" Version="0.1.15" />
     <PackageReference Include="PDFsharp" Version="6.2.4" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\Icon\app_icon.ico">
+      <LogicalName>AutoEmailer.app_icon.ico</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>

@@ -100,7 +100,7 @@ namespace AutoEmailer
                         {
                             if (currentSplitDoc != null && !string.IsNullOrEmpty(currentFileName))
                             {
-                                SaveAndQueueDocument(currentSplitDoc, stagingDir, currentFileName, currentEmail, currentType, currentPassword, profiles, queueEngine);
+                                SaveAndQueueDocument(currentSplitDoc, stagingDir, currentFileName, currentEmail, currentType, currentPassword, profiles, queueEngine, currentVariables);
                             }
 
                             currentSplitDoc = new PdfSharp.Pdf.PdfDocument();
@@ -109,7 +109,7 @@ namespace AutoEmailer
                             currentGroupKey = pageGroupKey;
                             currentType = pageType;
                             currentPassword = pagePassword;
-                            currentVariables = pageVariables;
+                            currentVariables = new Dictionary<string, string>(pageVariables, StringComparer.OrdinalIgnoreCase);
                         }
 
                         if (currentSplitDoc != null)
@@ -128,7 +128,7 @@ namespace AutoEmailer
 
                     if (currentSplitDoc != null && !string.IsNullOrEmpty(currentFileName))
                     {
-                        SaveAndQueueDocument(currentSplitDoc, stagingDir, currentFileName, currentEmail, currentType, currentPassword, profiles, queueEngine);
+                        SaveAndQueueDocument(currentSplitDoc, stagingDir, currentFileName, currentEmail, currentType, currentPassword, profiles, queueEngine, currentVariables);
                     }
                 }
             }
@@ -138,7 +138,16 @@ namespace AutoEmailer
             File.Move(batchPdfPath, destFile);
         }
 
-        private void SaveAndQueueDocument(PdfSharp.Pdf.PdfDocument doc, string stagingDir, string fileName, string email, string type, string password, List<RptProfile> profiles, QueueEngine queueEngine)
+        private void SaveAndQueueDocument(
+            PdfSharp.Pdf.PdfDocument doc,
+            string stagingDir,
+            string fileName,
+            string email,
+            string type,
+            string password,
+            List<RptProfile> profiles,
+            QueueEngine queueEngine,
+            Dictionary<string, string>? variables = null)
         {
             var profile = profiles.Find(p => p.Id == type);
             if (profile != null && profile.EnableEncryption && !string.IsNullOrEmpty(password))
@@ -151,7 +160,25 @@ namespace AutoEmailer
             doc.Save(outPath);
             doc.Dispose();
 
-            queueEngine.AddPendingEmail(outPath, type ?? "", email ?? "");
+            string docNumber = fileName;
+            string companyName = "";
+
+            if (variables != null)
+            {
+                if (variables.TryGetValue("DOC_NO", out var d1) && !string.IsNullOrWhiteSpace(d1)) docNumber = d1;
+                else if (variables.TryGetValue("DOCUMENT_NUMBER", out var d2) && !string.IsNullOrWhiteSpace(d2)) docNumber = d2;
+                else if (variables.TryGetValue("INVOICE_NO", out var d3) && !string.IsNullOrWhiteSpace(d3)) docNumber = d3;
+
+                if (variables.TryGetValue("COMPANY", out var c1) && !string.IsNullOrWhiteSpace(c1)) companyName = c1;
+                else if (variables.TryGetValue("COMPANY_NAME", out var c2) && !string.IsNullOrWhiteSpace(c2)) companyName = c2;
+            }
+
+            if (string.IsNullOrWhiteSpace(companyName) && profile?.SmtpConfig?.FromName != null)
+            {
+                companyName = profile.SmtpConfig.FromName;
+            }
+
+            queueEngine.AddPendingEmail(outPath, type ?? "", email ?? "", docNumber, companyName, variables);
             HipodocLogger.Info(type ?? "SYSTEM", $"Split PDF created: {fileName}. Queued for dispatch to {email}.");
         }
     }

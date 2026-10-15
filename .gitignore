@@ -5,6 +5,7 @@
 
 # dotenv files
 .env
+.dotnet/
 
 # User-specific files
 *.rsuser
@@ -480,4 +481,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
-*.zip 
+*.zip
+dist/
+dist-release/

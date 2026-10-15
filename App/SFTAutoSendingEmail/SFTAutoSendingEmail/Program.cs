@@ -30,7 +30,7 @@ static class Program
             Host.CreateDefaultBuilder(args)
                 .UseWindowsService(options =>
                 {
-                    options.ServiceName = "HipoExchange";
+                    options.ServiceName = "HIPODocs";
                 })
                 .ConfigureServices(services => services.AddHostedService<HipodocWorker>())
                 .Build()
@@ -41,6 +41,7 @@ static class Program
             // To customize application configuration such as set high DPI settings or default font,
             // see https://aka.ms/applicationconfiguration.
             ApplicationConfiguration.Initialize();
+            AppResources.Initialize();
             Application.Run(new Form1());
         }
     }    
