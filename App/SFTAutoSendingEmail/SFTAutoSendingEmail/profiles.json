@@ -10,7 +10,8 @@
       "FromAddress": "",
       "FromName": "Hipo_Exchange"
     },
-    "HtmlTemplate": "\u003Ch1\u003EInvoice Attached\u003C/h1\u003E",
+    "SubjectTemplate": "Invoice {DocumentNumber} - {CompanyName}",
+    "HtmlTemplate": "<h2>Invoice {DocumentNumber}</h2><p>Dear {CompanyName},</p><p>Please find attached your invoice <strong>{DocumentNumber}</strong>.</p>",
     "CC": "",
     "BCC": "",
     "StaticAttachmentPath": "",
@@ -27,7 +28,8 @@
       "FromAddress": "kirpal815@gmail.com",
       "FromName": "Hipo_Exchange"
     },
-    "HtmlTemplate": "\u003Ch1\u003EHello,\u003C/h1\u003E\u003Cp\u003EPlease find attached your documents.\u003C/p\u003E",
+    "SubjectTemplate": "Statement of Account - {CompanyName} ({Date})",
+    "HtmlTemplate": "<h2>Statement of Account</h2><p>Dear {CUSTOMER_NAME},</p><p>Your current outstanding balance is <strong>{BALANCE}</strong>. A detailed statement is attached to this email.</p><p><em>Note: The attached PDF is encrypted. The password is your Customer ID.</em></p>",
     "CC": "",
     "BCC": "",
     "StaticAttachmentPath": "",
@@ -44,7 +46,8 @@
       "FromAddress": "kirpal815@gmail.com",
       "FromName": "Hipo_Exchange"
     },
-    "HtmlTemplate": "\u003Ch1\u003EHello,\u003C/h1\u003E\u003Cp\u003EPlease find attached your payslip.\u003C/p\u003E",
+    "SubjectTemplate": "Payslip - {PERIOD} - {EMP_NAME}",
+    "HtmlTemplate": "<h2>Payslip - {PERIOD}</h2><p>Hi {EMP_NAME},</p><p>Your payslip for {PERIOD} is attached. Please use your date of birth (YYYYMMDD) to unlock the document.</p>",
     "CC": "",
     "BCC": "",
     "StaticAttachmentPath": "",
@@ -61,7 +64,8 @@
       "FromAddress": "kirpal815@gmail.com",
       "FromName": "Hipo_Exchange"
     },
-    "HtmlTemplate": "\u003Ch1\u003EHello,\u003C/h1\u003E\u003Cp\u003EPlease find attached your Purchase Order Docs.\u003C/p\u003E",
+    "SubjectTemplate": "Purchase Order: {PO_NUM} - {CompanyName}",
+    "HtmlTemplate": "<h2>Purchase Order: {PO_NUM}</h2><p>Please find our latest purchase order attached.</p><p>Buyer: {BUYER_NAME}</p><p>Urgency: <strong>{URGENCY}</strong></p>",
     "CC": "",
     "BCC": "",
     "StaticAttachmentPath": "",

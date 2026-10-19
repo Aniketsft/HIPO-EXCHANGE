@@ -18,7 +18,14 @@ namespace AutoEmailer
 
     public class ProfileManager
     {
-        private readonly string _filePath = "profiles.json";
+        private readonly string _filePath;
+
+        public ProfileManager(string? filePath = null)
+        {
+            _filePath = string.IsNullOrWhiteSpace(filePath)
+                ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "profiles.json")
+                : filePath;
+        }
 
         public List<RptProfile> LoadProfiles()
         {

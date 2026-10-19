@@ -36,9 +36,11 @@ namespace AutoEmailer
     {
         private readonly string _connectionString;
 
-        public QueueEngine(string connectionString = "Data Source=hipodoc.db")
+        public QueueEngine(string? connectionString = null)
         {
-            _connectionString = connectionString;
+            _connectionString = string.IsNullOrWhiteSpace(connectionString)
+                ? $"Data Source={Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "hipodoc.db")}"
+                : connectionString;
             InitializeDatabase();
         }
 

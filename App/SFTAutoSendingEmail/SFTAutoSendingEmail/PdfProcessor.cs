@@ -21,7 +21,8 @@ namespace AutoEmailer
     public class PdfProcessor
     {
         // Example tag: @@HIPO@@|EMAIL:abc@test.com|FILENAME:INV-1002|@@ENDHIPO@@
-        private static readonly Regex MetaRegex = new Regex(@"@@HIPO@@(.*?)@@ENDHIPO@@", RegexOptions.Compiled);
+        // RegexOptions.Singleline allows '.' to match newline characters across multi-line tags
+        private static readonly Regex MetaRegex = new Regex(@"@@HIPO@@(.*?)@@ENDHIPO@@", RegexOptions.Compiled | RegexOptions.Singleline);
 
         public void ProcessBatchPdf(string batchPdfPath, List<RptProfile> profiles, QueueEngine queueEngine)
         {
@@ -42,12 +43,12 @@ namespace AutoEmailer
                     string currentGroupKey = null;
                     string currentType = null;
                     string currentPassword = null;
-                    Dictionary<string, string> currentVariables = new Dictionary<string, string>();
+                    Dictionary<string, string> currentVariables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
                     for (int i = 0; i < pdfDocument.PageCount; i++)
                     {
                         var pigPage = pdfPigDocument.GetPage(i + 1);
-                        string pageText = pigPage.Text;
+                        string pageText = pigPage.Text ?? "";
 
                         var match = MetaRegex.Match(pageText);
                         
@@ -56,33 +57,51 @@ namespace AutoEmailer
                         string pageGroupKey = null;
                         string pageType = null;
                         string pagePassword = null;
-                        var pageVariables = new Dictionary<string, string>();
+                        var pageVariables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
                         if (match.Success)
                         {
                             string metaContent = match.Groups[1].Value;
                             var parts = metaContent.Split('|', StringSplitOptions.RemoveEmptyEntries);
-                            foreach (var part in parts)
+                            foreach (var rawPart in parts)
                             {
+                                string part = rawPart.Trim();
                                 int colonIdx = part.IndexOf(':');
                                 if (colonIdx < 0) continue;
                                 
-                                string key = part.Substring(0, colonIdx);
-                                string val = part.Substring(colonIdx + 1);
+                                string key = part.Substring(0, colonIdx).Trim();
+                                string val = part.Substring(colonIdx + 1).Trim();
 
-                                if (key == "EMAIL") pageEmail = val;
-                                else if (key == "FILENAME") pageFileName = val;
-                                else if (key == "GROUP") pageGroupKey = val;
-                                else if (key == "TYPE") pageType = val;
-                                else if (key == "PASSWORD") pagePassword = val;
-                                else pageVariables[key] = val; // Store as dynamic variable
+                                if (string.Equals(key, "EMAIL", StringComparison.OrdinalIgnoreCase)) pageEmail = val;
+                                else if (string.Equals(key, "FILENAME", StringComparison.OrdinalIgnoreCase)) pageFileName = val;
+                                else if (string.Equals(key, "GROUP", StringComparison.OrdinalIgnoreCase)) pageGroupKey = val;
+                                else if (string.Equals(key, "TYPE", StringComparison.OrdinalIgnoreCase)) pageType = val;
+                                else if (string.Equals(key, "PASSWORD", StringComparison.OrdinalIgnoreCase)) pagePassword = val;
+                                else pageVariables[key] = val; // Store dynamic variable with trimmed key/val
                             }
+                        }
+
+                        // Fallback document number detection if FILENAME: or GROUP: was omitted in the Crystal Report
+                        string fallbackDocNo = null;
+                        foreach (var docKey in new[] { "DOC_NO", "INVOICE_NO", "DOCUMENT_NUMBER", "DOC_NUMBER", "PO_NUM", "PO_NUMBER", "SLIP_ID", "ORDER_NO" })
+                        {
+                            if (pageVariables.TryGetValue(docKey, out var candidate) && !string.IsNullOrWhiteSpace(candidate))
+                            {
+                                fallbackDocNo = candidate.Trim();
+                                break;
+                            }
+                        }
+
+                        if (string.IsNullOrEmpty(pageFileName) && !string.IsNullOrEmpty(fallbackDocNo))
+                        {
+                            pageFileName = fallbackDocNo;
                         }
 
                         if (string.IsNullOrEmpty(pageGroupKey))
                         {
                             pageGroupKey = pageFileName;
                         }
+
                         if (string.IsNullOrEmpty(pageFileName))
                         {
                             pageFileName = pageGroupKey ?? "Document";
@@ -119,7 +138,7 @@ namespace AutoEmailer
                             if (string.IsNullOrEmpty(currentFileName) && !string.IsNullOrEmpty(pageFileName)) currentFileName = pageFileName;
                             if (string.IsNullOrEmpty(currentType) && !string.IsNullOrEmpty(pageType)) currentType = pageType;
                             if (string.IsNullOrEmpty(currentPassword) && !string.IsNullOrEmpty(pagePassword)) currentPassword = pagePassword;
-                            foreach(var kv in pageVariables)
+                            foreach (var kv in pageVariables)
                             {
                                 currentVariables[kv.Key] = kv.Value;
                             }
@@ -149,7 +168,7 @@ namespace AutoEmailer
             QueueEngine queueEngine,
             Dictionary<string, string>? variables = null)
         {
-            var profile = profiles.Find(p => p.Id == type);
+            var profile = profiles.Find(p => string.Equals(p.Id, type, StringComparison.OrdinalIgnoreCase));
             if (profile != null && profile.EnableEncryption && !string.IsNullOrEmpty(password))
             {
                 doc.SecuritySettings.UserPassword = password;
@@ -165,12 +184,23 @@ namespace AutoEmailer
 
             if (variables != null)
             {
-                if (variables.TryGetValue("DOC_NO", out var d1) && !string.IsNullOrWhiteSpace(d1)) docNumber = d1;
-                else if (variables.TryGetValue("DOCUMENT_NUMBER", out var d2) && !string.IsNullOrWhiteSpace(d2)) docNumber = d2;
-                else if (variables.TryGetValue("INVOICE_NO", out var d3) && !string.IsNullOrWhiteSpace(d3)) docNumber = d3;
+                foreach (var docKey in new[] { "DOC_NO", "DOCUMENT_NUMBER", "DOC_NUMBER", "INVOICE_NO", "PO_NUM", "PO_NUMBER", "SLIP_ID", "ORDER_NO" })
+                {
+                    if (variables.TryGetValue(docKey, out var d) && !string.IsNullOrWhiteSpace(d))
+                    {
+                        docNumber = d.Trim();
+                        break;
+                    }
+                }
 
-                if (variables.TryGetValue("COMPANY", out var c1) && !string.IsNullOrWhiteSpace(c1)) companyName = c1;
-                else if (variables.TryGetValue("COMPANY_NAME", out var c2) && !string.IsNullOrWhiteSpace(c2)) companyName = c2;
+                foreach (var compKey in new[] { "COMPANY", "COMPANY_NAME", "CUSTOMER_NAME", "CUSTOMER", "CLIENT_NAME", "CLIENT", "BUYER_NAME", "VENDOR_NAME", "EMP_NAME" })
+                {
+                    if (variables.TryGetValue(compKey, out var c) && !string.IsNullOrWhiteSpace(c))
+                    {
+                        companyName = c.Trim();
+                        break;
+                    }
+                }
             }
 
             if (string.IsNullOrWhiteSpace(companyName) && profile?.SmtpConfig?.FromName != null)

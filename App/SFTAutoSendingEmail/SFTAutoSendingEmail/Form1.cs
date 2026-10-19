@@ -73,7 +73,13 @@ namespace AutoEmailer
             var loaded = _profileManager.LoadProfiles();
             if (!loaded.Any())
             {
-                loaded.Add(new RptProfile { Id = "INV", SmtpConfig = new SmtpConfig { Host = "smtp.example.com", Port = 587 }, HtmlTemplate = "<h1>Invoice Attached</h1>" });
+                loaded.Add(new RptProfile
+                {
+                    Id = "INV",
+                    SubjectTemplate = "Invoice {DocumentNumber} - {CompanyName}",
+                    HtmlTemplate = "<h1>Invoice {DocumentNumber}</h1><p>Dear {CompanyName},</p><p>Please find attached your invoice {DocumentNumber}.</p>",
+                    SmtpConfig = new SmtpConfig { Host = "smtp.example.com", Port = 587, FromName = "Hipo_Exchange" }
+                });
                 _profileManager.SaveProfiles(loaded);
             }
             _profilesBinding = new BindingList<RptProfile>(loaded);
@@ -588,7 +594,13 @@ namespace AutoEmailer
 
         private void BtnAddProfile_Click(object sender, EventArgs e)
         {
-            var newProfile = new RptProfile { Id = "NEW", SmtpConfig = new SmtpConfig() };
+            var newProfile = new RptProfile
+            {
+                Id = "NEW",
+                SubjectTemplate = "Document {DocumentNumber} - {CompanyName}",
+                HtmlTemplate = "<h1>Document {DocumentNumber}</h1><p>Dear {CompanyName},</p><p>Please find attached your document.</p>",
+                SmtpConfig = new SmtpConfig { FromName = "Hipo_Exchange" }
+            };
             _profilesBinding.Add(newProfile);
             lstProfiles.SelectedItem = newProfile;
         }
@@ -726,6 +738,7 @@ namespace AutoEmailer
                     {
                         FileName = Application.ExecutablePath,
                         Arguments = "--service",
+                        WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
                         UseShellExecute = true,
                         WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
                     };

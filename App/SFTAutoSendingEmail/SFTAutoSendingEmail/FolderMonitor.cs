@@ -69,6 +69,22 @@ namespace AutoEmailer
                     }
                 }
 
+                // Dynamic Profile Refresh: Pick up any profile/template changes saved in the UI immediately
+                try
+                {
+                    var profileManager = new ProfileManager();
+                    var latestProfiles = profileManager.LoadProfiles();
+                    if (latestProfiles != null && latestProfiles.Count > 0)
+                    {
+                        _profiles.Clear();
+                        _profiles.AddRange(latestProfiles);
+                    }
+                }
+                catch (Exception profEx)
+                {
+                    HipodocLogger.Warn("FolderMonitor", $"Could not refresh profiles: {profEx.Message}");
+                }
+
                 // Phase 1: Ingestion
                 if (Directory.Exists(_inputFolder))
                 {

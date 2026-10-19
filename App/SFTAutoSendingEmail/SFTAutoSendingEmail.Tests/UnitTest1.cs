@@ -236,6 +236,35 @@ public class SubjectFormatterTests
         Assert.DoesNotContain("\n", subject);
         Assert.Equal("Invoice  INV-100 Details", subject);
     }
+
+    [Fact]
+    public void Format_Resolves_Aliases_And_Metadata_Fallbacks()
+    {
+        var profile = new RptProfile
+        {
+            Id = "INV",
+            SubjectTemplate = "{CUSTOMER_NAME} - Invoice #{INVOICE_NO}",
+            HtmlTemplate = "<p>Dear {ClientName}, invoice {DocNumber} due {DueDate}.</p>"
+        };
+
+        var email = new PendingEmail
+        {
+            DocumentNumber = "Document", // Generic fallback name
+            EmailAddress = "test@corp.com"
+        };
+        email.MetadataJson = JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            { "INVOICE_NO", "INV-8899" },
+            { "CUSTOMER_NAME", "Apex Global" },
+            { "DUE_DATE", "2026-12-01" }
+        });
+
+        string subject = SubjectFormatter.Format(profile, "test@corp.com", new[] { "INV-8899.pdf" }, new[] { email });
+        string body = SubjectFormatter.FormatBody(profile, "test@corp.com", new[] { "INV-8899.pdf" }, new[] { email });
+
+        Assert.Equal("Apex Global - Invoice #INV-8899", subject);
+        Assert.Equal("<p>Dear Apex Global, invoice INV-8899 due 2026-12-01.</p>", body);
+    }
 }
 
 public class QueueEngineTests
