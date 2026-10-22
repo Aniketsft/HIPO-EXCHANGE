@@ -11,8 +11,8 @@ namespace AutoEmailer
     {
         private readonly PdfProcessor _pdfProcessor;
         private readonly EmailSender _emailSender;
-        private readonly string _inputFolder;
-        private readonly string _outputFolder;
+        private string _inputFolder;
+        private string _outputFolder;
         private readonly QueueEngine _queueEngine;
         private readonly List<RptProfile> _profiles;
         private System.Timers.Timer _masterTimer;

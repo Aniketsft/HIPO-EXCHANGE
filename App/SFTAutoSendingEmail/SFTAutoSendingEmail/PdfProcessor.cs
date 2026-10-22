@@ -224,7 +224,7 @@ namespace AutoEmailer
             }
 
             queueEngine.AddPendingEmail(outPath, type ?? "", email ?? "", docNumber, companyName, variables);
-            HipodocLogger.LogStage("INFO", "SPLITTING", type ?? "SYSTEM", docNumber, email, "QUEUED", "",
+            HipodocLogger.LogStage("INFO", "SPLITTING", type ?? "SYSTEM", docNumber, email ?? "", "QUEUED", "",
                 $"Split PDF generated: {fileName}. Successfully queued for dispatch to {email}.");
         }
     }

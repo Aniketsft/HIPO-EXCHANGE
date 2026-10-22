@@ -542,8 +542,11 @@ namespace AutoEmailer
             string logDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
             if (Directory.Exists(logDir))
             {
-                var files = Directory.GetFiles(logDir, "log_*.json").Select(Path.GetFileNameWithoutExtension)
-                                     .Select(f => f.Replace("log_", "")).OrderByDescending(d => d);
+                var files = Directory.GetFiles(logDir, "log_*.json")
+                                     .Select(Path.GetFileNameWithoutExtension)
+                                     .Where(f => !string.IsNullOrEmpty(f))
+                                     .Select(f => f!.Replace("log_", ""))
+                                     .OrderByDescending(d => d);
                 foreach (var date in files)
                 {
                     cmbLogDates.Items.Add(date);
@@ -558,7 +561,7 @@ namespace AutoEmailer
         private void BtnLoadLogs_Click(object sender, EventArgs e)
         {
             if (cmbLogDates.SelectedItem == null) return;
-            string dateStr = cmbLogDates.SelectedItem.ToString();
+            string dateStr = cmbLogDates.SelectedItem?.ToString() ?? "";
             string logFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs", $"log_{dateStr}.json");
             
             if (File.Exists(logFile))

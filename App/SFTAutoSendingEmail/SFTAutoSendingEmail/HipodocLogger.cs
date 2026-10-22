@@ -86,7 +86,7 @@ namespace AutoEmailer
                         "BOUNCE" => ConsoleColor.DarkYellow,
                         "ERROR" => ConsoleColor.Red,
                         "WARN" => ConsoleColor.Yellow,
-                        "INFO" when status == "SUCCESS" || message.Contains("Successfully") => ConsoleColor.Green,
+                        "INFO" when status == "SUCCESS" || (message != null && message.Contains("Successfully")) => ConsoleColor.Green,
                         _ => ConsoleColor.Gray
                     };
 
