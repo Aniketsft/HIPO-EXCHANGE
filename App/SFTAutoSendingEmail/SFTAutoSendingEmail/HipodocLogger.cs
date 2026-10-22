@@ -7,10 +7,15 @@ namespace AutoEmailer
 {
     public class LogEntry
     {
-        public string Timestamp { get; set; }
-        public string Level { get; set; }
-        public string Profile { get; set; }
-        public string Message { get; set; }
+        public string Timestamp { get; set; } = "";
+        public string Level { get; set; } = "INFO";
+        public string Stage { get; set; } = "";
+        public string Profile { get; set; } = "";
+        public string DocumentNumber { get; set; } = "";
+        public string Recipient { get; set; } = "";
+        public string Status { get; set; } = "";
+        public string ErrorCode { get; set; } = "";
+        public string Message { get; set; } = "";
     }
 
     public static class HipodocLogger
@@ -18,7 +23,15 @@ namespace AutoEmailer
         private static readonly object _lock = new object();
         private static string LogDirectory => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
 
-        public static void Log(string level, string profile, string message)
+        public static void LogStage(
+            string level,
+            string stage,
+            string profile,
+            string docNumber,
+            string recipient,
+            string status,
+            string errorCode,
+            string message)
         {
             try
             {
@@ -49,13 +62,20 @@ namespace AutoEmailer
                         }
                     }
 
-                    logs.Add(new LogEntry
+                    var entry = new LogEntry
                     {
-                        Timestamp = DateTime.Now.ToString("o"),
+                        Timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                         Level = level,
-                        Profile = profile,
-                        Message = message
-                    });
+                        Stage = stage,
+                        Profile = profile ?? "",
+                        DocumentNumber = docNumber ?? "",
+                        Recipient = recipient ?? "",
+                        Status = status ?? "",
+                        ErrorCode = errorCode ?? "",
+                        Message = message ?? ""
+                    };
+
+                    logs.Add(entry);
 
                     string newContent = JsonSerializer.Serialize(logs, new JsonSerializerOptions { WriteIndented = true });
                     File.WriteAllText(logFile, newContent);
@@ -63,24 +83,33 @@ namespace AutoEmailer
                     // Output to terminal/console for real-time monitoring
                     Console.ForegroundColor = level switch
                     {
+                        "BOUNCE" => ConsoleColor.DarkYellow,
                         "ERROR" => ConsoleColor.Red,
                         "WARN" => ConsoleColor.Yellow,
-                        "INFO" when message.Contains("Successfully") => ConsoleColor.Green,
+                        "INFO" when status == "SUCCESS" || message.Contains("Successfully") => ConsoleColor.Green,
                         _ => ConsoleColor.Gray
                     };
 
-                    Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [{level}] [{profile}] {message}");
+                    string tag = string.IsNullOrWhiteSpace(errorCode) ? level : $"{level} ({errorCode})";
+                    Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [{tag}] [{stage}] [{profile}] {message}");
                     Console.ResetColor();
                 }
             }
             catch
             {
-                // In a true logger, handle this
+                // Ignore logger internal failure to avoid bringing down pipeline
             }
+        }
+
+        public static void Log(string level, string profile, string message)
+        {
+            LogStage(level, "GENERAL", profile, "", "", level == "ERROR" ? "FAILED" : "INFO", "", message);
         }
 
         public static void Info(string profile, string message) => Log("INFO", profile, message);
         public static void Error(string profile, string message) => Log("ERROR", profile, message);
         public static void Warn(string profile, string message) => Log("WARN", profile, message);
+        public static void Bounce(string profile, string docNo, string recipient, string errorCode, string message) =>
+            LogStage("BOUNCE", "DISPATCH", profile, docNo, recipient, "BOUNCED", errorCode, message);
     }
 }

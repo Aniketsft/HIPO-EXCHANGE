@@ -73,7 +73,7 @@ namespace AutoEmailer
                         break;
                     }
 
-                    SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), _isRunning ? "RUNNING" : "STOPPED");
+                    SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), _isRunning ? "RUNNING" : "STOPPED", Environment.ProcessId);
                     
                     var state = SystemStateManager.GetState();
                     string command = state.EngineCommand;
@@ -87,20 +87,27 @@ namespace AutoEmailer
                     {
                         var profileManager = new ProfileManager();
                         var profiles = profileManager.LoadProfiles();
-                        string inputFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Input");
-                        string outputFolder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Output");
+                        string inputFolder = !string.IsNullOrWhiteSpace(state.InputFolder)
+                            ? state.InputFolder
+                            : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Input");
+                        string outputFolder = !string.IsNullOrWhiteSpace(state.OutputFolder)
+                            ? state.OutputFolder
+                            : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Output");
 
                         _folderMonitor = new FolderMonitor(inputFolder, outputFolder, profiles);
                         _folderMonitor.Start();
                         _isRunning = true;
-                        SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), "RUNNING");
+                        SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), "RUNNING", Environment.ProcessId);
+                        HipodocLogger.LogStage("INFO", "SERVICE", "WORKER", "", "", "RUNNING", "",
+                            $"Engine STARTED. Monitoring Input: '{inputFolder}' | Archive: '{outputFolder}'");
                     }
                     else if (command == "STOP" && _isRunning)
                     {
                         _folderMonitor?.Stop();
                         _folderMonitor = null;
                         _isRunning = false;
-                        SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), "STOPPED");
+                        SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), "STOPPED", Environment.ProcessId);
+                        HipodocLogger.LogStage("INFO", "SERVICE", "WORKER", "", "", "STOPPED", "", "Engine STOPPED.");
                     }
                 }
                 catch (Exception ex)
@@ -108,7 +115,7 @@ namespace AutoEmailer
                     HipodocLogger.Error("Worker", $"Worker error: {ex.Message}");
                 }
 
-                await Task.Delay(5000, stoppingToken);
+                await Task.Delay(1000, stoppingToken);
             }
 
             if (_isRunning && _folderMonitor != null)

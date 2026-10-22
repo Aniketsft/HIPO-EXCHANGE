@@ -66,9 +66,15 @@ namespace AutoEmailer
                     return;
                 }
 
-                // Dynamic Profile Refresh: Pick up any profile/template changes saved in the UI immediately
+                // Dynamic Configuration Refresh: Pick up folder paths and profile changes saved in GUI
                 try
                 {
+                    var curState = SystemStateManager.GetState();
+                    if (!string.IsNullOrWhiteSpace(curState.InputFolder) && Directory.Exists(curState.InputFolder))
+                        _inputFolder = curState.InputFolder;
+                    if (!string.IsNullOrWhiteSpace(curState.OutputFolder))
+                        _outputFolder = curState.OutputFolder;
+
                     var profileManager = new ProfileManager();
                     var latestProfiles = profileManager.LoadProfiles();
                     if (latestProfiles != null && latestProfiles.Count > 0)
@@ -79,7 +85,7 @@ namespace AutoEmailer
                 }
                 catch (Exception profEx)
                 {
-                    HipodocLogger.Warn("FolderMonitor", $"Could not refresh profiles: {profEx.Message}");
+                    HipodocLogger.Warn("FolderMonitor", $"Could not refresh config: {profEx.Message}");
                 }
 
                 // Phase 1: Ingestion
@@ -96,20 +102,21 @@ namespace AutoEmailer
                         }
                         catch (IOException)
                         {
-                            Log($"File is locked by X3, skipping...");
+                            HipodocLogger.LogStage("WARN", "INGESTION", "SYSTEM", Path.GetFileName(file), "", "LOCKED", "FILE-LOCKED",
+                                $"File '{Path.GetFileName(file)}' is locked by Sage X3 (still writing). Skipping until complete.");
                             continue;
                         }
 
                         try
                         {
-                            Log($"Starting PDF split and metadata extraction for: {file}");
+                            HipodocLogger.LogStage("INFO", "INGESTION", "SYSTEM", Path.GetFileName(file), "", "PROCESSING", "",
+                                $"Ingesting PDF batch: {Path.GetFileName(file)}");
                             _pdfProcessor.ProcessBatchPdf(file, _profiles, _queueEngine);
-                            Log($"Successfully queued batch PDF for sending.");
                         }
                         catch (Exception ex)
                         {
-                            Log($"ERROR processing file {Path.GetFileName(file)}: {ex.Message}");
-                            HipodocLogger.Error("FolderMonitor", $"ERROR processing file {Path.GetFileName(file)}: {ex.Message}");
+                            HipodocLogger.LogStage("ERROR", "PARSING", "SYSTEM", Path.GetFileName(file), "", "FAILED", "PARSE-ERROR",
+                                $"Error parsing PDF batch '{Path.GetFileName(file)}': {ex.Message}");
                             try
                             {
                                 string failedPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Failed");
@@ -117,13 +124,13 @@ namespace AutoEmailer
                                 string destFile = Path.Combine(failedPath, Path.GetFileName(file));
                                 if (File.Exists(destFile)) File.Delete(destFile);
                                 File.Move(file, destFile);
-                                Log($"Moved failed batch to: {destFile}");
 
-                                RetryEngine.AddFailed(destFile, "BATCH");
+                                RetryEngine.AddFailed(destFile, "BATCH", "PARSING", "PARSE-ERROR", ex.Message);
                             }
                             catch (Exception moveEx)
                             {
-                                Log($"ERROR moving file to Failed folder: {moveEx.Message}");
+                                HipodocLogger.LogStage("ERROR", "QUARANTINE", "SYSTEM", Path.GetFileName(file), "", "FAILED", "MOVE-ERROR",
+                                    $"Could not move failed file to quarantine: {moveEx.Message}");
                             }
                         }
                     }
@@ -141,6 +148,7 @@ namespace AutoEmailer
                 foreach (var group in grouped)
                 {
                     bool success = false;
+                    string lastError = "";
                     try
                     {
                         var groupList = group.ToList();
@@ -149,7 +157,7 @@ namespace AutoEmailer
                     }
                     catch (Exception ex)
                     {
-                        Log($"Failed to send emails for {group.Key.EmailAddress}: {ex.Message}");
+                        lastError = ex.Message;
                     }
 
                     string destDir = success
@@ -170,7 +178,7 @@ namespace AutoEmailer
 
                                 if (!success)
                                 {
-                                    RetryEngine.AddFailed(destFile, record.ProfileId);
+                                    RetryEngine.AddFailed(destFile, record.ProfileId, "DISPATCH", "DISPATCH-FAILED", lastError);
                                 }
                             }
                         }

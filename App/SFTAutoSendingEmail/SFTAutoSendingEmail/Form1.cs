@@ -108,6 +108,20 @@ namespace AutoEmailer
             {
                 KillBackgroundWorkers();
                 SystemStateManager.SetCommand("STOP");
+                UpdateEngineStatusUI("LICENSE_INVALID", true, 0);
+            }
+            else
+            {
+                var curInitState = SystemStateManager.GetState();
+                bool curInitOffline = true;
+                if (DateTime.TryParse(curInitState.LastHeartbeat, out DateTime initHb))
+                {
+                    if ((DateTime.Now - initHb).TotalSeconds <= 30)
+                    {
+                        curInitOffline = false;
+                    }
+                }
+                UpdateEngineStatusUI(curInitState.CurrentStatus, curInitOffline, curInitState.WorkerPid);
             }
         }
 
@@ -572,11 +586,21 @@ namespace AutoEmailer
             var filtered = _currentLogs.AsEnumerable();
             if (!string.IsNullOrWhiteSpace(txtFilterEmail.Text))
             {
-                filtered = filtered.Where(l => l.Message.Contains(txtFilterEmail.Text, StringComparison.OrdinalIgnoreCase));
+                string term = txtFilterEmail.Text.Trim();
+                filtered = filtered.Where(l => 
+                    (l.Message != null && l.Message.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                    (l.Recipient != null && l.Recipient.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                    (l.DocumentNumber != null && l.DocumentNumber.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                    (l.Profile != null && l.Profile.Contains(term, StringComparison.OrdinalIgnoreCase)));
             }
             if (!string.IsNullOrWhiteSpace(txtFilterLevel.Text))
             {
-                filtered = filtered.Where(l => l.Level.Contains(txtFilterLevel.Text, StringComparison.OrdinalIgnoreCase));
+                string term = txtFilterLevel.Text.Trim();
+                filtered = filtered.Where(l => 
+                    (l.Level != null && l.Level.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                    (l.Stage != null && l.Stage.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                    (l.Status != null && l.Status.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                    (l.ErrorCode != null && l.ErrorCode.Contains(term, StringComparison.OrdinalIgnoreCase)));
             }
             DisplayLogs(filtered.ToList());
         }
@@ -827,17 +851,96 @@ namespace AutoEmailer
 
         private void LoadSettings()
         {
-            txtInputFolder.Text = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Input");
-            txtOutputFolder.Text = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Output");
+            var state = SystemStateManager.GetState();
+            string defaultInput = @"D:\ZSFT\Hipo Exchange\Input";
+            string defaultOutput = @"D:\ZSFT\Hipo Exchange\Output";
+
+            if (!string.IsNullOrWhiteSpace(state.InputFolder))
+            {
+                txtInputFolder.Text = state.InputFolder;
+            }
+            else
+            {
+                txtInputFolder.Text = Directory.Exists(defaultInput) ? defaultInput : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Input");
+            }
+
+            if (!string.IsNullOrWhiteSpace(state.OutputFolder))
+            {
+                txtOutputFolder.Text = state.OutputFolder;
+            }
+            else
+            {
+                txtOutputFolder.Text = Directory.Exists(defaultOutput) ? defaultOutput : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Output");
+            }
+
+            txtInputFolder.TextChanged += (s, e) => SystemStateManager.SaveFolders(txtInputFolder.Text.Trim(), txtOutputFolder.Text.Trim());
+            txtOutputFolder.TextChanged += (s, e) => SystemStateManager.SaveFolders(txtInputFolder.Text.Trim(), txtOutputFolder.Text.Trim());
+        }
+
+        private void UpdateEngineStatusUI(string status, bool isOffline, int workerPid)
+        {
+            if (this.InvokeRequired)
+            {
+                this.Invoke(new Action<string, bool, int>(UpdateEngineStatusUI), status, isOffline, workerPid);
+                return;
+            }
+
+            string pidInfo = workerPid > 0 ? $" [PID: {workerPid}]" : "";
+
+            if (status == "STARTING")
+            {
+                btnStart.Enabled = false;
+                btnStop.Enabled = false;
+                lblServiceStatus.Text = "⏳ STARTING ENGINE...";
+                lblServiceStatus.ForeColor = Color.DodgerBlue;
+            }
+            else if (status == "STOPPING")
+            {
+                btnStart.Enabled = false;
+                btnStop.Enabled = false;
+                lblServiceStatus.Text = "⏳ STOPPING ENGINE...";
+                lblServiceStatus.ForeColor = Color.DodgerBlue;
+            }
+            else if (status == "LICENSE_INVALID")
+            {
+                btnStart.Enabled = false;
+                btnStop.Enabled = false;
+                lblServiceStatus.Text = "✖ BLOCKED - LICENSE INVALID";
+                lblServiceStatus.ForeColor = Color.Crimson;
+            }
+            else if (isOffline)
+            {
+                btnStart.Enabled = true;
+                btnStop.Enabled = false;
+                lblServiceStatus.Text = "○ SERVICE OFFLINE (Click Start to Launch)";
+                lblServiceStatus.ForeColor = Color.Crimson;
+            }
+            else if (string.Equals(status, "RUNNING", StringComparison.OrdinalIgnoreCase))
+            {
+                btnStart.Enabled = false;
+                btnStop.Enabled = true;
+                lblServiceStatus.Text = $"● ENGINE RUNNING (Active Monitoring){pidInfo}";
+                lblServiceStatus.ForeColor = Color.ForestGreen;
+            }
+            else // STOPPED / STANDBY
+            {
+                btnStart.Enabled = true;
+                btnStop.Enabled = false;
+                lblServiceStatus.Text = $"■ ENGINE STOPPED (Standby){pidInfo}";
+                lblServiceStatus.ForeColor = Color.DarkOrange;
+            }
         }
 
         private void BtnStart_Click(object sender, EventArgs e)
         {
+            SystemStateManager.SaveFolders(txtInputFolder.Text.Trim(), txtOutputFolder.Text.Trim());
+
             var licenseRes = LicenseValidator.TryValidate();
             if (!licenseRes.IsValid)
             {
                 KillBackgroundWorkers();
                 SystemStateManager.SetCommand("STOP");
+                UpdateEngineStatusUI("LICENSE_INVALID", true, 0);
                 MessageBox.Show(
                     $"{licenseRes.Message}\n\nPlease activate your license before starting document monitoring.",
                     "License Required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -845,12 +948,14 @@ namespace AutoEmailer
                 return;
             }
 
-            // Check if service is offline. If so, spawn it in the background!
+            // Immediate optimistic feedback
+            UpdateEngineStatusUI("STARTING", false, 0);
+
             var state = SystemStateManager.GetState();
             bool isOffline = true;
             if (DateTime.TryParse(state.LastHeartbeat, out DateTime hb))
             {
-                if ((DateTime.Now - hb).TotalSeconds <= 15)
+                if ((DateTime.Now - hb).TotalSeconds <= 30)
                 {
                     isOffline = false;
                 }
@@ -881,10 +986,12 @@ namespace AutoEmailer
 
         private void BtnStop_Click(object sender, EventArgs e)
         {
+            UpdateEngineStatusUI("STOPPING", false, 0);
             SystemStateManager.SetCommand("STOP");
         }
 
         private int _licenseCheckCounter = 0;
+        private int _lastLogStreamCount = 0;
 
         private void StatusTimer_Tick(object sender, EventArgs e)
         {
@@ -898,8 +1005,7 @@ namespace AutoEmailer
                 {
                     KillBackgroundWorkers();
                     SystemStateManager.SetCommand("STOP");
-                    lblServiceStatus.Text = "SERVICE BLOCKED - LICENSE INVALID";
-                    lblServiceStatus.ForeColor = Color.Red;
+                    UpdateEngineStatusUI("LICENSE_INVALID", true, 0);
                     UpdateLicenseStatus();
                     return;
                 }
@@ -909,21 +1015,80 @@ namespace AutoEmailer
             bool isOffline = true;
             if (DateTime.TryParse(state.LastHeartbeat, out DateTime hb))
             {
-                if ((DateTime.Now - hb).TotalSeconds <= 15)
+                if ((DateTime.Now - hb).TotalSeconds <= 30)
                 {
                     isOffline = false;
                 }
             }
 
-            if (isOffline)
+            UpdateEngineStatusUI(state.CurrentStatus, isOffline, state.WorkerPid);
+
+            // Live stream background logs to Dashboard rtbLogs
+            StreamLiveLogs();
+        }
+
+        private void StreamLiveLogs()
+        {
+            try
             {
-                lblServiceStatus.Text = "SERVICE OFFLINE";
-                lblServiceStatus.ForeColor = Color.Red;
+                string dateStr = DateTime.Now.ToString("yyyy-MM-dd");
+                string logFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs", $"log_{dateStr}.json");
+                if (!File.Exists(logFile)) return;
+
+                string content;
+                using (var fs = new FileStream(logFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var sr = new StreamReader(fs))
+                {
+                    content = sr.ReadToEnd();
+                }
+
+                if (string.IsNullOrWhiteSpace(content)) return;
+                var logs = System.Text.Json.JsonSerializer.Deserialize<List<LogEntry>>(content);
+                if (logs == null || logs.Count <= _lastLogStreamCount) return;
+
+                var newEntries = logs.Skip(_lastLogStreamCount).ToList();
+                _lastLogStreamCount = logs.Count;
+
+                foreach (var entry in newEntries)
+                {
+                    Color entryColor = Color.FromArgb(40, 40, 40);
+                    string levelTag = entry.Level;
+
+                    if (entry.Level == "BOUNCE" || entry.Status == "BOUNCED")
+                    {
+                        entryColor = Color.DarkOrange;
+                        levelTag = string.IsNullOrWhiteSpace(entry.ErrorCode) ? "BOUNCE" : $"BOUNCE ({entry.ErrorCode})";
+                    }
+                    else if (entry.Level == "ERROR" || entry.Status == "FAILED")
+                    {
+                        entryColor = Color.Crimson;
+                        levelTag = string.IsNullOrWhiteSpace(entry.ErrorCode) ? "ERROR" : $"ERROR ({entry.ErrorCode})";
+                    }
+                    else if (entry.Status == "SUCCESS")
+                    {
+                        entryColor = Color.ForestGreen;
+                        levelTag = "SUCCESS";
+                    }
+                    else if (entry.Level == "WARN")
+                    {
+                        entryColor = Color.DarkGoldenrod;
+                    }
+
+                    string stageTag = string.IsNullOrWhiteSpace(entry.Stage) ? "" : $"[{entry.Stage}] ";
+                    string docTag = string.IsNullOrWhiteSpace(entry.DocumentNumber) ? "" : $"[{entry.DocumentNumber}] ";
+                    string line = $"[{entry.Timestamp}] [{levelTag}] {stageTag}{docTag}{entry.Message}";
+
+                    rtbLogs.SelectionStart = rtbLogs.TextLength;
+                    rtbLogs.SelectionLength = 0;
+                    rtbLogs.SelectionColor = entryColor;
+                    rtbLogs.AppendText(line + Environment.NewLine);
+                    rtbLogs.SelectionColor = rtbLogs.ForeColor;
+                }
+                rtbLogs.ScrollToCaret();
             }
-            else
+            catch
             {
-                lblServiceStatus.Text = $"SERVICE ONLINE - {state.CurrentStatus}";
-                lblServiceStatus.ForeColor = Color.Green;
+                // Ignore transient file lock reading log stream
             }
         }
 

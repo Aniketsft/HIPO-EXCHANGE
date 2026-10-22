@@ -109,8 +109,13 @@ namespace AutoEmailer
 
                         if (match.Success)
                         {
-                            HipodocLogger.Info(pageType ?? "SYSTEM", 
-                                $"Page {i + 1} identified as {pageType ?? "UNKNOWN"}. Email: {pageEmail}. File/Group ID: {pageGroupKey}");
+                            HipodocLogger.LogStage("INFO", "PARSING", pageType ?? "SYSTEM", pageFileName ?? "", pageEmail ?? "", "SUCCESS", "",
+                                $"Page {i + 1}/{pdfDocument.PageCount} identified as {pageType ?? "UNKNOWN"}. Recipient: {pageEmail}. File/Group: {pageGroupKey}");
+                        }
+                        else
+                        {
+                            HipodocLogger.LogStage("WARN", "PARSING", "UNKNOWN", pageFileName ?? $"Page-{i + 1}", "", "SKIPPED", "TAG-MISSING",
+                                $"Page {i + 1}/{pdfDocument.PageCount} in '{Path.GetFileName(batchPdfPath)}' contains no valid @@HIPO@@ metadata tag. Skipped.");
                         }
 
                         bool isNewGroup = !string.IsNullOrEmpty(pageGroupKey) && pageGroupKey != currentGroupKey;
@@ -155,6 +160,8 @@ namespace AutoEmailer
             string destFile = Path.Combine(processedDir, Path.GetFileName(batchPdfPath));
             if (File.Exists(destFile)) File.Delete(destFile);
             File.Move(batchPdfPath, destFile);
+            HipodocLogger.LogStage("INFO", "INGESTION", "SYSTEM", Path.GetFileName(batchPdfPath), "", "ARCHIVED", "",
+                $"Batch PDF successfully split and moved to Processed_Batches: {destFile}");
         }
 
         private void SaveAndQueueDocument(
@@ -168,6 +175,14 @@ namespace AutoEmailer
             QueueEngine queueEngine,
             Dictionary<string, string>? variables = null)
         {
+            if (string.IsNullOrWhiteSpace(email))
+            {
+                HipodocLogger.LogStage("WARN", "PARSING", type ?? "UNKNOWN", fileName, "", "SKIPPED", "EMAIL-MISSING",
+                    $"Document '{fileName}' has no recipient EMAIL: specified in metadata tag. Cannot queue for email dispatch.");
+                doc.Dispose();
+                return;
+            }
+
             var profile = profiles.Find(p => string.Equals(p.Id, type, StringComparison.OrdinalIgnoreCase));
             if (profile != null && profile.EnableEncryption && !string.IsNullOrEmpty(password))
             {
@@ -209,7 +224,8 @@ namespace AutoEmailer
             }
 
             queueEngine.AddPendingEmail(outPath, type ?? "", email ?? "", docNumber, companyName, variables);
-            HipodocLogger.Info(type ?? "SYSTEM", $"Split PDF created: {fileName}. Queued for dispatch to {email}.");
+            HipodocLogger.LogStage("INFO", "SPLITTING", type ?? "SYSTEM", docNumber, email, "QUEUED", "",
+                $"Split PDF generated: {fileName}. Successfully queued for dispatch to {email}.");
         }
     }
 }
