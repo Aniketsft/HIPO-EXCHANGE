@@ -27,6 +27,14 @@ static class Program
                 Environment.Exit(-1);
             }
 
+            bool createdNew;
+            using var mutex = new System.Threading.Mutex(true, @"Global\HIPODocs_Background_Worker_Mutex", out createdNew);
+            if (!createdNew)
+            {
+                Console.WriteLine("[INFO] Another worker instance is already running. Exiting.");
+                return;
+            }
+
             Host.CreateDefaultBuilder(args)
                 .UseWindowsService(options =>
                 {

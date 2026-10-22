@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 using System.IO;
@@ -23,7 +24,11 @@ namespace AutoEmailer
         
         private ListBox lstProfiles;
         private MaterialButton btnAddProfile;
+        private MaterialButton btnDuplicateProfile;
         private MaterialButton btnDeleteProfile;
+        private RptProfile? _activeProfile;
+        private bool _isPopulatingForm;
+        private bool _hasUnsavedChanges;
         
         private MaterialTextBox txtProfileId;
         private MaterialTextBox txtCC;
@@ -87,6 +92,7 @@ namespace AutoEmailer
             InitializeComponent();
             this.Text = "HIPO Docs";
             LoadSettings();
+            this.FormClosing += Form1_FormClosing;
 
             var materialSkinManager = MaterialSkinManager.Instance;
             materialSkinManager.AddFormToManage(this);
@@ -95,6 +101,13 @@ namespace AutoEmailer
             if (AppResources.AppIcon != null)
             {
                 this.Icon = AppResources.AppIcon;
+            }
+
+            var initLic = LicenseValidator.TryValidate();
+            if (!initLic.IsValid)
+            {
+                KillBackgroundWorkers();
+                SystemStateManager.SetCommand("STOP");
             }
         }
 
@@ -236,14 +249,17 @@ namespace AutoEmailer
 
             btnAddProfile = Stretch(new MaterialButton { Text = "Add Profile", AutoSize = false, Height = 36 });
             btnAddProfile.Click += BtnAddProfile_Click;
+            btnDuplicateProfile = Stretch(new MaterialButton { Text = "Duplicate", AutoSize = false, Height = 36 });
+            btnDuplicateProfile.Click += BtnDuplicateProfile_Click;
             btnDeleteProfile = Stretch(new MaterialButton { Text = "Delete Profile", AutoSize = false, Height = 36 });
             btnDeleteProfile.Click += BtnDeleteProfile_Click;
 
             var listButtons = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 1, Padding = new Padding(4) };
             listButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            AddRow(listButtons); AddRow(listButtons);
+            AddRow(listButtons); AddRow(listButtons); AddRow(listButtons);
             listButtons.Controls.Add(btnAddProfile, 0, 0);
-            listButtons.Controls.Add(btnDeleteProfile, 0, 1);
+            listButtons.Controls.Add(btnDuplicateProfile, 0, 1);
+            listButtons.Controls.Add(btnDeleteProfile, 0, 2);
 
             splitProfiles.Panel1.Controls.Add(lstProfiles);
             splitProfiles.Panel1.Controls.Add(listButtons);
@@ -262,7 +278,8 @@ namespace AutoEmailer
             detailsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
             txtProfileId = Stretch(new MaterialTextBox { Hint = "Profile ID" });
-            txtSubject = Stretch(new MaterialTextBox { Hint = "Email Subject  (e.g. {ProfileId} - {Date})" });
+            txtSubject = Stretch(new MaterialTextBox { Hint = "Email Subject  (e.g. {ProfileId} - {Date})", MaxLength = 500 });
+            txtSubject.MaxLength = 500;
             txtFromName = Stretch(new MaterialTextBox { Hint = "From Name" });
             txtFromAddress = Stretch(new MaterialTextBox { Hint = "From Address" });
             txtHost = Stretch(new MaterialTextBox { Hint = "SMTP Host" });
@@ -377,6 +394,7 @@ namespace AutoEmailer
             Place(profRoot, profButtons, 0, r);
 
             tabProfiles.Controls.Add(profRoot);
+            WireUpDirtyTracking();
 
             // ================= TAB 3: LOG DASHBOARD =================
             var tabLogDashboard = new TabPage("Log Dashboard") { BackColor = Color.White };
@@ -571,8 +589,23 @@ namespace AutoEmailer
 
         private void LstProfiles_SelectedIndexChanged(object sender, EventArgs e)
         {
+            if (_isPopulatingForm) return;
+
+            // 1. Flush any live changes from the current editing form to the previous active profile in memory
+            if (_activeProfile != null)
+            {
+                SyncFormToActiveProfile();
+                _isPopulatingForm = true;
+                _profilesBinding.ResetBindings();
+                _isPopulatingForm = false;
+            }
+
+            // 2. Load the newly selected profile
             if (lstProfiles.SelectedItem is RptProfile p)
             {
+                _isPopulatingForm = true;
+                _activeProfile = p;
+
                 txtProfileId.Text = p.Id;
                 txtSubject.Text = p.SubjectTemplate ?? "";
                 txtCC.Text = p.CC;
@@ -589,34 +622,128 @@ namespace AutoEmailer
                 txtFromAddress.Text = p.SmtpConfig.FromAddress;
                 txtStaticAttachment.Text = p.StaticAttachmentPath;
                 rtbHtmlTemplate.Text = p.HtmlTemplate;
+
+                _isPopulatingForm = false;
             }
         }
 
         private void BtnAddProfile_Click(object sender, EventArgs e)
         {
+            SyncFormToActiveProfile();
+
+            string newId = GenerateUniqueProfileId("NEW");
             var newProfile = new RptProfile
             {
-                Id = "NEW",
+                Id = newId,
                 SubjectTemplate = "Document {DocumentNumber} - {CompanyName}",
                 HtmlTemplate = "<h1>Document {DocumentNumber}</h1><p>Dear {CompanyName},</p><p>Please find attached your document.</p>",
                 SmtpConfig = new SmtpConfig { FromName = "Hipo_Exchange" }
             };
             _profilesBinding.Add(newProfile);
             lstProfiles.SelectedItem = newProfile;
+            txtProfileId.Focus();
+            _hasUnsavedChanges = true;
+        }
+
+        private void BtnDuplicateProfile_Click(object sender, EventArgs e)
+        {
+            SyncFormToActiveProfile();
+
+            if (lstProfiles.SelectedItem is RptProfile selected)
+            {
+                string baseId = string.IsNullOrWhiteSpace(selected.Id) ? "PROFILE" : selected.Id.Trim();
+                string newId = GenerateUniqueProfileId(baseId + "_COPY");
+                var duplicate = CloneProfile(selected, newId);
+
+                _profilesBinding.Add(duplicate);
+                lstProfiles.SelectedItem = duplicate;
+                txtProfileId.Focus();
+                _hasUnsavedChanges = true;
+            }
+            else
+            {
+                MessageBox.Show("Please select a profile to duplicate.", "Information", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         }
 
         private void BtnDeleteProfile_Click(object sender, EventArgs e)
         {
             if (lstProfiles.SelectedItem is RptProfile p)
             {
-                var confirmResult = MessageBox.Show($"Are you sure you want to delete profile {p.Id}?", "Confirm Delete", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                var confirmResult = MessageBox.Show($"Are you sure you want to delete profile '{p.Id}'?", "Confirm Delete", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (confirmResult == DialogResult.Yes)
                 {
+                    if (_activeProfile == p)
+                    {
+                        _activeProfile = null;
+                    }
                     _profilesBinding.Remove(p);
                     _profileManager.SaveProfiles(_profilesBinding.ToList());
+                    _hasUnsavedChanges = false;
                     MessageBox.Show("Profile deleted and changes saved.", "Deleted", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
+        }
+
+        private void SyncFormToActiveProfile()
+        {
+            if (_isPopulatingForm || _activeProfile == null) return;
+
+            _activeProfile.Id = txtProfileId.Text.Trim();
+            _activeProfile.SubjectTemplate = txtSubject.Text;
+            _activeProfile.CC = txtCC.Text;
+            _activeProfile.BCC = txtBCC.Text;
+            _activeProfile.SmtpConfig.Host = txtHost.Text;
+            if (int.TryParse(txtPort.Text, out int port)) _activeProfile.SmtpConfig.Port = port;
+            _activeProfile.SmtpConfig.Username = txtUsername.Text;
+            _activeProfile.SmtpConfig.Password = txtPassword.Text;
+            _activeProfile.SmtpConfig.UseSsl = chkUseSsl.Checked;
+            _activeProfile.SmtpConfig.CertTrustMode = (CertTrustMode)Math.Max(0, cmbCertMode.SelectedIndex);
+            _activeProfile.SmtpConfig.PinnedThumbprint = txtThumbprint.Text;
+            _activeProfile.EnableEncryption = chkEnableEncryption.Checked;
+            _activeProfile.SmtpConfig.FromName = txtFromName.Text;
+            _activeProfile.SmtpConfig.FromAddress = txtFromAddress.Text;
+            _activeProfile.StaticAttachmentPath = txtStaticAttachment.Text;
+            _activeProfile.HtmlTemplate = rtbHtmlTemplate.Text;
+        }
+
+        private string GenerateUniqueProfileId(string baseName)
+        {
+            string candidate = baseName;
+            int counter = 2;
+            var existingIds = new HashSet<string>(_profilesBinding.Select(p => p.Id), StringComparer.OrdinalIgnoreCase);
+            while (existingIds.Contains(candidate))
+            {
+                candidate = $"{baseName}_{counter}";
+                counter++;
+            }
+            return candidate;
+        }
+
+        private static RptProfile CloneProfile(RptProfile source, string newId)
+        {
+            return new RptProfile
+            {
+                Id = newId,
+                SubjectTemplate = source.SubjectTemplate,
+                HtmlTemplate = source.HtmlTemplate,
+                CC = source.CC,
+                BCC = source.BCC,
+                StaticAttachmentPath = source.StaticAttachmentPath,
+                EnableEncryption = source.EnableEncryption,
+                SmtpConfig = new SmtpConfig
+                {
+                    Host = source.SmtpConfig.Host,
+                    Port = source.SmtpConfig.Port,
+                    Username = source.SmtpConfig.Username,
+                    Password = source.SmtpConfig.Password,
+                    UseSsl = source.SmtpConfig.UseSsl,
+                    CertTrustMode = source.SmtpConfig.CertTrustMode,
+                    PinnedThumbprint = source.SmtpConfig.PinnedThumbprint,
+                    FromName = source.SmtpConfig.FromName,
+                    FromAddress = source.SmtpConfig.FromAddress
+                }
+            };
         }
 
         private SmtpConfig BuildTrustConfigFromForm()
@@ -674,30 +801,27 @@ namespace AutoEmailer
 
         private void BtnSaveProfiles_Click(object sender, EventArgs e)
         {
-            if (lstProfiles.SelectedItem is RptProfile p)
+            SyncFormToActiveProfile();
+
+            // Validation 1: Check empty IDs
+            if (_profilesBinding.Any(p => string.IsNullOrWhiteSpace(p.Id)))
             {
-                p.Id = txtProfileId.Text;
-                p.SubjectTemplate = txtSubject.Text;
-                p.CC = txtCC.Text;
-                p.BCC = txtBCC.Text;
-                p.SmtpConfig.Host = txtHost.Text;
-                if (int.TryParse(txtPort.Text, out int port)) p.SmtpConfig.Port = port;
-                p.SmtpConfig.Username = txtUsername.Text;
-                p.SmtpConfig.Password = txtPassword.Text;
-                p.SmtpConfig.UseSsl = chkUseSsl.Checked;
-                p.SmtpConfig.CertTrustMode = (CertTrustMode)Math.Max(0, cmbCertMode.SelectedIndex);
-                p.SmtpConfig.PinnedThumbprint = txtThumbprint.Text;
-                p.EnableEncryption = chkEnableEncryption.Checked;
-                p.SmtpConfig.FromName = txtFromName.Text;
-                p.SmtpConfig.FromAddress = txtFromAddress.Text;
-                p.StaticAttachmentPath = txtStaticAttachment.Text;
-                p.HtmlTemplate = rtbHtmlTemplate.Text;
-                
-                // Refresh listbox display
-                _profilesBinding.ResetBindings();
+                MessageBox.Show("Profile ID cannot be empty. Please ensure all profiles have a valid ID.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            // Validation 2: Check duplicate IDs
+            var duplicate = _profilesBinding.GroupBy(p => p.Id.Trim(), StringComparer.OrdinalIgnoreCase)
+                                            .FirstOrDefault(g => g.Count() > 1);
+            if (duplicate != null)
+            {
+                MessageBox.Show($"Duplicate Profile ID '{duplicate.Key}' detected. Each profile must have a unique ID.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
 
             _profileManager.SaveProfiles(_profilesBinding.ToList());
+            _hasUnsavedChanges = false;
+            _profilesBinding.ResetBindings();
             MessageBox.Show("Profiles successfully saved to JSON database.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -712,6 +836,8 @@ namespace AutoEmailer
             var licenseRes = LicenseValidator.TryValidate();
             if (!licenseRes.IsValid)
             {
+                KillBackgroundWorkers();
+                SystemStateManager.SetCommand("STOP");
                 MessageBox.Show(
                     $"{licenseRes.Message}\n\nPlease activate your license before starting document monitoring.",
                     "License Required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -737,7 +863,7 @@ namespace AutoEmailer
                     var psi = new System.Diagnostics.ProcessStartInfo
                     {
                         FileName = Application.ExecutablePath,
-                        Arguments = "--service",
+                        Arguments = $"--service --parent-pid={Environment.ProcessId}",
                         WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
                         UseShellExecute = true,
                         WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
@@ -758,8 +884,27 @@ namespace AutoEmailer
             SystemStateManager.SetCommand("STOP");
         }
 
+        private int _licenseCheckCounter = 0;
+
         private void StatusTimer_Tick(object sender, EventArgs e)
         {
+            // Periodically check license in GUI (every 6 seconds / 3 ticks)
+            _licenseCheckCounter++;
+            if (_licenseCheckCounter >= 3)
+            {
+                _licenseCheckCounter = 0;
+                var lic = LicenseValidator.TryValidate();
+                if (!lic.IsValid)
+                {
+                    KillBackgroundWorkers();
+                    SystemStateManager.SetCommand("STOP");
+                    lblServiceStatus.Text = "SERVICE BLOCKED - LICENSE INVALID";
+                    lblServiceStatus.ForeColor = Color.Red;
+                    UpdateLicenseStatus();
+                    return;
+                }
+            }
+
             var state = SystemStateManager.GetState();
             bool isOffline = true;
             if (DateTime.TryParse(state.LastHeartbeat, out DateTime hb))
@@ -858,6 +1003,105 @@ namespace AutoEmailer
                     }
                 }
             }
+        }
+
+        private void WireUpDirtyTracking()
+        {
+            txtProfileId.TextChanged += MarkDirty;
+            txtSubject.TextChanged += MarkDirty;
+            txtFromName.TextChanged += MarkDirty;
+            txtFromAddress.TextChanged += MarkDirty;
+            txtHost.TextChanged += MarkDirty;
+            txtPort.TextChanged += MarkDirty;
+            txtUsername.TextChanged += MarkDirty;
+            txtPassword.TextChanged += MarkDirty;
+            chkUseSsl.CheckedChanged += MarkDirty;
+            chkEnableEncryption.CheckedChanged += MarkDirty;
+            cmbCertMode.SelectedIndexChanged += MarkDirty;
+            txtThumbprint.TextChanged += MarkDirty;
+            txtCC.TextChanged += MarkDirty;
+            txtBCC.TextChanged += MarkDirty;
+            txtStaticAttachment.TextChanged += MarkDirty;
+            rtbHtmlTemplate.TextChanged += MarkDirty;
+        }
+
+        private void MarkDirty(object? sender, EventArgs e)
+        {
+            if (!_isPopulatingForm)
+            {
+                _hasUnsavedChanges = true;
+            }
+        }
+
+        private void Form1_FormClosing(object? sender, FormClosingEventArgs e)
+        {
+            SyncFormToActiveProfile();
+            if (_hasUnsavedChanges)
+            {
+                var res = MessageBox.Show(
+                    "You have unsaved changes in your profiles.\n\nWould you like to save them before exiting?",
+                    "Unsaved Profile Changes",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Question);
+
+                if (res == DialogResult.Yes)
+                {
+                    if (_profilesBinding.Any(p => string.IsNullOrWhiteSpace(p.Id)))
+                    {
+                        MessageBox.Show("Cannot save: Profile ID cannot be empty.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        e.Cancel = true;
+                        return;
+                    }
+                    var dup = _profilesBinding.GroupBy(p => p.Id.Trim(), StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
+                    if (dup != null)
+                    {
+                        MessageBox.Show($"Cannot save: Duplicate Profile ID '{dup.Key}' detected.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        e.Cancel = true;
+                        return;
+                    }
+                    _profileManager.SaveProfiles(_profilesBinding.ToList());
+                    _hasUnsavedChanges = false;
+                }
+                else if (res == DialogResult.Cancel)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
+
+            // Always terminate background worker when the GUI closes
+            KillBackgroundWorkers();
+        }
+
+        private static void KillBackgroundWorkers()
+        {
+            try
+            {
+                SystemStateManager.SetCommand("KILL");
+            }
+            catch { }
+
+            try
+            {
+                int currentPid = Environment.ProcessId;
+                string currentProcessName = Process.GetCurrentProcess().ProcessName;
+                foreach (var proc in Process.GetProcessesByName(currentProcessName))
+                {
+                    try
+                    {
+                        if (proc.Id != currentPid && !proc.HasExited)
+                        {
+                            if (proc.MainWindowHandle == IntPtr.Zero)
+                            {
+                                proc.Kill();
+                                proc.WaitForExit(1000);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
         }
 
         private void LogMessage(string msg)

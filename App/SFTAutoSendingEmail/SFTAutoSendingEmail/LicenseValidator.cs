@@ -48,19 +48,7 @@ PGq7dL9KeeD5O/ChSRh7PPan64Ea6qmzXQIDAQAB
 
         public static string ResolvePublicKeyPem()
         {
-            string basePath = AppDomain.CurrentDomain.BaseDirectory;
-            string publicKeyFile = Path.Combine(basePath, "rsa_public.pem");
-            if (File.Exists(publicKeyFile))
-            {
-                try
-                {
-                    return File.ReadAllText(publicKeyFile);
-                }
-                catch
-                {
-                    // Fallback to embedded key on disk read failure
-                }
-            }
+            // Cryptographically bound to the compiled embedded key to prevent unauthorized key substitution
             return EmbeddedPublicKeyPem;
         }
 
@@ -195,6 +183,16 @@ PGq7dL9KeeD5O/ChSRh7PPan64Ea6qmzXQIDAQAB
 
         public static LicenseValidationResult TryValidate()
         {
+            // 1. Enforce system clock rollback protection
+            if (SystemStateManager.IsClockRollbackDetected(out string clockAnomalyMessage))
+            {
+                return new LicenseValidationResult
+                {
+                    State = LicenseState.ClockRollbackDetected,
+                    Message = clockAnomalyMessage
+                };
+            }
+
             string basePath = AppDomain.CurrentDomain.BaseDirectory;
             string licenseFile = Path.Combine(basePath, "license.key");
 
@@ -210,7 +208,12 @@ PGq7dL9KeeD5O/ChSRh7PPan64Ea6qmzXQIDAQAB
             try
             {
                 string token = File.ReadAllText(licenseFile).Trim();
-                return ValidateTokenString(token);
+                var result = ValidateTokenString(token);
+                if (result.IsValid)
+                {
+                    SystemStateManager.RecordLicenseVerifiedTime();
+                }
+                return result;
             }
             catch (Exception ex)
             {

@@ -1,71 +1,89 @@
 [
   {
-    "Id": "INV",
+    "Id": "ML01-RCP",
     "SmtpConfig": {
       "Host": "10.218.10.21",
       "Port": 25,
       "Username": "",
       "Password": "",
       "UseSsl": false,
-      "FromAddress": "",
-      "FromName": "Hipo_Exchange"
+      "FromAddress": "accounts@mediatiz.mu",
+      "FromName": "Mediatiz Ltd"
     },
-    "SubjectTemplate": "Invoice {DocumentNumber} - {CompanyName}",
-    "HtmlTemplate": "<h2>Invoice {DocumentNumber}</h2><p>Dear {CompanyName},</p><p>Please find attached your invoice <strong>{DocumentNumber}</strong>.</p>",
+    "SubjectTemplate": "{DocCategory} - {ReceiptNo} - {CustomerName}",
+    "HtmlTemplate": "<body style=\"font-family: Calibri, sans-serif; line-height: 1.6; font-size: 11pt;\"><p>Cher Client,</p><p>Vous trouverez ci-joint votre reçu du dernier paiement effectué.</p><p>Merci</p><p>Cordialement,<br/>Équipe Comptable<br/>Department Finance<br/>Mediatiz Ltd,<br/>Rue des Oursins,<br/>Baie du Tombeau, 21731,<br/>Mauritius<br/>Tel: <a href=\"tel:+2302068200\">(230) 206 8200</a><br/>Fax: <a href=\"tel:+2302471061\">(230) 247 1061</a><br/>Email: <a href=\"mailto:accounts@mediatiz.mu\">accounts@mediatiz.mu</a></p></body>",
     "CC": "",
     "BCC": "",
     "StaticAttachmentPath": "",
     "EnableEncryption": false
   },
   {
-    "Id": "SOA",
+    "Id": "ML01-INV-FRA",
     "SmtpConfig": {
-      "Host": "smtp.gmail.com",
-      "Port": 587,
-      "Username": "kirpal815@gmail.com",
-      "Password": "ejwnmozhkkhyegdy",
-      "UseSsl": true,
-      "FromAddress": "kirpal815@gmail.com",
-      "FromName": "Hipo_Exchange"
+      "Host": "10.218.10.21",
+      "Port": 25,
+      "Username": "",
+      "Password": "",
+      "UseSsl": false,
+      "FromAddress": "accounts@mediatiz.mu",
+      "FromName": "Mediatiz Ltd"
     },
-    "SubjectTemplate": "Statement of Account - {CompanyName} ({Date})",
-    "HtmlTemplate": "<h2>Statement of Account</h2><p>Dear {CUSTOMER_NAME},</p><p>Your current outstanding balance is <strong>{BALANCE}</strong>. A detailed statement is attached to this email.</p><p><em>Note: The attached PDF is encrypted. The password is your Customer ID.</em></p>",
+    "SubjectTemplate": "{DocCategory} - {Month} {Year} - {CompanyName}",
+    "HtmlTemplate": "<body style=\"font-family: Calibri, sans-serif; line-height: 1.6; font-size: 11pt;\"><p>Cher Client,</p><p>Vous trouverez ci-joint :</p><p><strong>{InvoiceNum}</strong> - {Description}</p><p>Nous vous remercions de bien vouloir procéder au règlement si vous ne l'avez pas déjà effectué et si vous ne payez pas par standing order.</p><p>Cordialement,<br/>Équipe Comptable<br/>Department Finance<br/>Mediatiz Ltd,<br/>Rue des Oursins,<br/>Baie du Tombeau, 21731,<br/>Mauritius<br/>Tel: <a href=\"tel:+2302068200\">(230) 206 8200</a><br/>Fax: <a href=\"tel:+2302471061\">(230) 247 1061</a><br/>Email: <a href=\"mailto:accounts@mediatiz.mu\">accounts@mediatiz.mu</a></p></body>",
     "CC": "",
     "BCC": "",
     "StaticAttachmentPath": "",
-    "EnableEncryption": true
+    "EnableEncryption": false
   },
   {
-    "Id": "PAY",
+    "Id": "ML01-INV-BRI",
     "SmtpConfig": {
-      "Host": "smtp.gmail.com",
-      "Port": 0,
-      "Username": "kirpal815@gmail.com",
-      "Password": "ejwnmozhkkhyegdy",
-      "UseSsl": true,
-      "FromAddress": "kirpal815@gmail.com",
-      "FromName": "Hipo_Exchange"
+      "Host": "10.218.10.21",
+      "Port": 25,
+      "Username": "",
+      "Password": "",
+      "UseSsl": false,
+      "FromAddress": "accounts@mediatiz.mu",
+      "FromName": "Mediatiz Ltd"
     },
-    "SubjectTemplate": "Payslip - {PERIOD} - {EMP_NAME}",
-    "HtmlTemplate": "<h2>Payslip - {PERIOD}</h2><p>Hi {EMP_NAME},</p><p>Your payslip for {PERIOD} is attached. Please use your date of birth (YYYYMMDD) to unlock the document.</p>",
+    "SubjectTemplate": "{DocCategory} - {Month} {Year} - {CompanyName}",
+    "HtmlTemplate": "<body style=\"font-family: Calibri, sans-serif; line-height: 1.6; font-size: 11pt;\"><p>Dear Customer,</p><p>Please find attached:</p><p><strong>{InvoiceNum}</strong> - {Description}</p><p>Please kindly proceed with the settlement if you have not done so yet and if you are not paying by standing order.</p><p>Regards,<br/>Accounts Team<br/>Mediatiz Ltd,<br/>Rue des Oursins,<br/>Baie du Tombeau, 21731,<br/>Mauritius<br/>Tel: <a href=\"tel:+2302068200\">(230) 206 8200</a><br/>Fax: <a href=\"tel:+2302471061\">(230) 247 1061</a><br/>Email: <a href=\"mailto:accounts@mediatiz.mu\">accounts@mediatiz.mu</a></p></body>",
     "CC": "",
     "BCC": "",
     "StaticAttachmentPath": "",
-    "EnableEncryption": true
+    "EnableEncryption": false
   },
   {
-    "Id": "PO",
+    "Id": "ML01-CUSSTA-BRI",
     "SmtpConfig": {
-      "Host": "smtp.gmail.com",
-      "Port": 0,
-      "Username": "kirpal815@gmail.com",
-      "Password": "ejwnmozhkkhyegdy",
-      "UseSsl": true,
-      "FromAddress": "kirpal815@gmail.com",
-      "FromName": "Hipo_Exchange"
+      "Host": "10.218.10.21",
+      "Port": 25,
+      "Username": "",
+      "Password": "",
+      "UseSsl": false,
+      "FromAddress": "accounts@mediatiz.mu",
+      "FromName": "Mediatiz Ltd"
     },
-    "SubjectTemplate": "Purchase Order: {PO_NUM} - {CompanyName}",
-    "HtmlTemplate": "<h2>Purchase Order: {PO_NUM}</h2><p>Please find our latest purchase order attached.</p><p>Buyer: {BUYER_NAME}</p><p>Urgency: <strong>{URGENCY}</strong></p>",
+    "SubjectTemplate": "Statement Of Account - {InvDate} {InvYear} - {CustomerName}",
+    "HtmlTemplate": "<body style=\"font-family: Calibri, sans-serif; line-height: 1.6; font-size: 11pt;\"><p>Dear Customer,</p><p>Please find attached your updated statement of account as at {InvDate}.</p><p>Please proceed with the settlement if you have not done it yet and if you are not paying by standing order.</p><p><b>NB: Kindly ignore this mail in case you have paid after the statement date.</b></p><p>Our bank details are as follows:<br/>Beneficiary: MEDIATIZ LTD<br/>Bank: MCB, Sir William Newton Street, Port Louis, Mauritius<br/>Account: 000011807083<br/>IBAN: MU64MCBL0901000001807083000MUR<br/>SWIFT CODE: MCBLMUMU</p><p>Regards,<br/>Accounts Team<br/>Mediatiz Ltd,<br/>Rue des Oursins,<br/>Baie du Tombeau, 21731,<br/>Mauritius<br/>Tel: <a href=\"tel:+2302068200\">(230) 206 8200</a><br/>Fax: <a href=\"tel:+2302471061\">(230) 247 1061</a><br/>Email: <a href=\"mailto:accounts@mediatiz.mu\">accounts@mediatiz.mu</a></p></body>",
+    "CC": "",
+    "BCC": "",
+    "StaticAttachmentPath": "",
+    "EnableEncryption": false
+  },
+  {
+    "Id": "ML01-CUSSTA-FRA",
+    "SmtpConfig": {
+      "Host": "10.218.10.21",
+      "Port": 25,
+      "Username": "",
+      "Password": "",
+      "UseSsl": false,
+      "FromAddress": "accounts@mediatiz.mu",
+      "FromName": "Mediatiz Ltd"
+    },
+    "SubjectTemplate": "Relevé de Compte - {InvDate} {InvYear} - {CustomerName}",
+    "HtmlTemplate": "<body style=\"font-family: Calibri, sans-serif; line-height: 1.6; font-size: 11pt;\"><p>Cher Client,</p><p>Vous trouverez ci-joint votre relevé de compte au {InvDate}.</p><p>Nous vous remercions de bien vouloir procéder au règlement si vous ne l'avez pas déjà effectué et si vous ne payez pas par standing order.</p><p><b>NB : Veuillez svp ignorer ce mail si vous avez payé après la date du relevé de compte.</b></p><p>Nos coordonnées bancaires sont :<br/>Beneficiary: MEDIATIZ LTD<br/>Bank: MCB, Sir William Newton Street, Port Louis, Mauritius<br/>Account: 000011807083<br/>IBAN: MU64MCBL0901000001807083000MUR<br/>SWIFT CODE: MCBLMUMU</p><p>Cordialement,<br/>Équipe Comptable<br/>Department Finance<br/>Mediatiz Ltd,<br/>Rue des Oursins,<br/>Baie du Tombeau, 21731,<br/>Mauritius<br/>Tel: <a href=\"tel:+2302068200\">(230) 206 8200</a><br/>Fax: <a href=\"tel:+2302471061\">(230) 247 1061</a><br/>Email: <a href=\"mailto:accounts@mediatiz.mu\">accounts@mediatiz.mu</a></p></body>",
     "CC": "",
     "BCC": "",
     "StaticAttachmentPath": "",

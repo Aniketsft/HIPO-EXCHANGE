@@ -55,18 +55,15 @@ namespace AutoEmailer
             _masterTimer.Stop();
             try
             {
-                if ((DateTime.UtcNow - _lastLicenseCheck).TotalHours >= 24)
+                // Enforce continuous license validation on every ingestion and dispatch cycle
+                var licCheck = LicenseValidator.TryValidate();
+                if (!licCheck.IsValid)
                 {
-                    try
-                    {
-                        LicenseValidator.Validate();
-                        _lastLicenseCheck = DateTime.UtcNow;
-                    }
-                    catch (Exception ex)
-                    {
-                        Log($"CRITICAL LICENSE ERROR: {ex.Message}");
-                        Environment.Exit(-1);
-                    }
+                    Log($"[CRITICAL] License is invalid ({licCheck.State}): {licCheck.Message}. Aborting folder monitoring.");
+                    SystemStateManager.SetCommand("STOP");
+                    SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), "LICENSE_INVALID");
+                    Stop();
+                    return;
                 }
 
                 // Dynamic Profile Refresh: Pick up any profile/template changes saved in the UI immediately

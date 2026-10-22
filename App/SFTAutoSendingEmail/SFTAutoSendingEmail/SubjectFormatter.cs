@@ -14,7 +14,7 @@ namespace AutoEmailer
     public static class SubjectFormatter
     {
         public const string DefaultSubject = "Your Documents from Sage X3";
-        private const int MaxLength = 255;
+        private const int MaxLength = 500;
 
         public static string Format(
             RptProfile profile,
