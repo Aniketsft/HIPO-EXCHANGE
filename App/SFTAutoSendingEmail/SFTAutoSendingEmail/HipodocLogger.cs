@@ -22,6 +22,7 @@ namespace AutoEmailer
     {
         private static readonly object _lock = new object();
         private static string LogDirectory => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
+        private static DateTime _lastCleanup = DateTime.MinValue;
 
         public static void LogStage(
             string level,
@@ -40,6 +41,13 @@ namespace AutoEmailer
                     if (!Directory.Exists(LogDirectory))
                     {
                         Directory.CreateDirectory(LogDirectory);
+                    }
+
+                    // Perform once-daily retention cleanup (purge logs older than 30 days)
+                    if ((DateTime.UtcNow - _lastCleanup).TotalHours >= 24)
+                    {
+                        CleanupOldLogs(30);
+                        _lastCleanup = DateTime.UtcNow;
                     }
 
                     string dateStr = DateTime.Now.ToString("yyyy-MM-dd");
@@ -98,6 +106,36 @@ namespace AutoEmailer
             catch
             {
                 // Ignore logger internal failure to avoid bringing down pipeline
+            }
+        }
+
+        private static void CleanupOldLogs(int retentionDays)
+        {
+            try
+            {
+                if (!Directory.Exists(LogDirectory)) return;
+
+                var cutoff = DateTime.UtcNow.AddDays(-retentionDays);
+                var dirInfo = new DirectoryInfo(LogDirectory);
+
+                // Clean up JSON logs older than retention period
+                foreach (var file in dirInfo.GetFiles("log_*.json"))
+                {
+                    if (file.LastWriteTimeUtc < cutoff)
+                    {
+                        try { file.Delete(); } catch { }
+                    }
+                }
+
+                // Clean up any legacy or debug SMTP protocol dump files
+                foreach (var file in dirInfo.GetFiles("smtp_protocol_*.log"))
+                {
+                    try { file.Delete(); } catch { }
+                }
+            }
+            catch
+            {
+                // Never let cleanup errors disrupt logging
             }
         }
 

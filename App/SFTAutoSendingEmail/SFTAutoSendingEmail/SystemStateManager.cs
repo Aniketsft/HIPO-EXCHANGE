@@ -1,6 +1,5 @@
 using System;
 using Microsoft.Data.Sqlite;
-using System.IO;
 
 namespace AutoEmailer
 {
@@ -13,82 +12,44 @@ namespace AutoEmailer
         public string InputFolder { get; set; } = string.Empty;
         public string OutputFolder { get; set; } = string.Empty;
         public int WorkerPid { get; set; } = 0;
+        public string DispatchMode { get; set; } = "LIVE";
+        public string TestRedirectEmail { get; set; } = string.Empty;
     }
 
     public static class SystemStateManager
     {
         private static string GetConnectionString()
         {
-            string dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "hipodoc.db");
-            return $"Data Source={dbPath}";
+            return DatabaseManager.ConnectionString;
         }
 
         public static void InitializeDatabase()
         {
-            using (var connection = new SqliteConnection(GetConnectionString()))
-            {
-                connection.Open();
-                var command = connection.CreateCommand();
-                command.CommandText = @"
-                    CREATE TABLE IF NOT EXISTS SystemState (
-                        Id INTEGER PRIMARY KEY,
-                        LastHeartbeat TEXT,
-                        EngineCommand TEXT,
-                        CurrentStatus TEXT,
-                        InputFolder TEXT,
-                        OutputFolder TEXT,
-                        WorkerPid INTEGER DEFAULT 0
-                    );
-                    INSERT OR IGNORE INTO SystemState (Id, LastHeartbeat, EngineCommand, CurrentStatus, InputFolder, OutputFolder, WorkerPid)
-                    VALUES (1, '', 'STOP', 'STOPPED', '', '', 0);
-                    CREATE TABLE IF NOT EXISTS LicenseAudit (
-                        Key TEXT PRIMARY KEY,
-                        Val TEXT
-                    );
-                ";
-                command.ExecuteNonQuery();
-
-                // Safe migration for existing databases
-                string[] migrations = new[]
-                {
-                    "ALTER TABLE SystemState ADD COLUMN InputFolder TEXT;",
-                    "ALTER TABLE SystemState ADD COLUMN OutputFolder TEXT;",
-                    "ALTER TABLE SystemState ADD COLUMN WorkerPid INTEGER DEFAULT 0;"
-                };
-                foreach (var sql in migrations)
-                {
-                    try
-                    {
-                        var mCmd = connection.CreateCommand();
-                        mCmd.CommandText = sql;
-                        mCmd.ExecuteNonQuery();
-                    }
-                    catch { /* Column already exists */ }
-                }
-            }
+            DatabaseManager.InitializeDatabase();
         }
 
         public static SystemState GetState()
         {
             InitializeDatabase();
             var state = new SystemState { Id = 1 };
-            using (var connection = new SqliteConnection(GetConnectionString()))
+            using var connection = new SqliteConnection(GetConnectionString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT LastHeartbeat, EngineCommand, CurrentStatus, InputFolder, OutputFolder,
+                       WorkerPid, COALESCE(DispatchMode, 'LIVE'), COALESCE(TestRedirectEmail, '')
+                FROM SystemState WHERE Id = 1";
+            using var reader = command.ExecuteReader();
+            if (reader.Read())
             {
-                connection.Open();
-                var command = connection.CreateCommand();
-                command.CommandText = "SELECT LastHeartbeat, EngineCommand, CurrentStatus, InputFolder, OutputFolder, WorkerPid FROM SystemState WHERE Id = 1";
-                using (var reader = command.ExecuteReader())
-                {
-                    if (reader.Read())
-                    {
-                        state.LastHeartbeat = reader.IsDBNull(0) ? "" : reader.GetString(0);
-                        state.EngineCommand = reader.IsDBNull(1) ? "" : reader.GetString(1);
-                        state.CurrentStatus = reader.IsDBNull(2) ? "" : reader.GetString(2);
-                        state.InputFolder = reader.IsDBNull(3) ? "" : reader.GetString(3);
-                        state.OutputFolder = reader.IsDBNull(4) ? "" : reader.GetString(4);
-                        state.WorkerPid = reader.IsDBNull(5) ? 0 : reader.GetInt32(5);
-                    }
-                }
+                state.LastHeartbeat = reader.IsDBNull(0) ? "" : reader.GetString(0);
+                state.EngineCommand = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                state.CurrentStatus = reader.IsDBNull(2) ? "" : reader.GetString(2);
+                state.InputFolder = reader.IsDBNull(3) ? "" : reader.GetString(3);
+                state.OutputFolder = reader.IsDBNull(4) ? "" : reader.GetString(4);
+                state.WorkerPid = reader.IsDBNull(5) ? 0 : reader.GetInt32(5);
+                state.DispatchMode = reader.IsDBNull(6) ? "LIVE" : reader.GetString(6);
+                state.TestRedirectEmail = reader.IsDBNull(7) ? "" : reader.GetString(7);
             }
             return state;
         }
@@ -96,43 +57,99 @@ namespace AutoEmailer
         public static void SetCommand(string commandStr)
         {
             InitializeDatabase();
-            using (var connection = new SqliteConnection(GetConnectionString()))
-            {
-                connection.Open();
-                var command = connection.CreateCommand();
-                command.CommandText = "UPDATE SystemState SET EngineCommand = @cmd WHERE Id = 1";
-                command.Parameters.AddWithValue("@cmd", commandStr);
-                command.ExecuteNonQuery();
-            }
+            using var connection = new SqliteConnection(GetConnectionString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE SystemState SET EngineCommand = @cmd WHERE Id = 1";
+            command.Parameters.AddWithValue("@cmd", commandStr);
+            command.ExecuteNonQuery();
         }
 
         public static void SaveFolders(string inputFolder, string outputFolder)
         {
             InitializeDatabase();
-            using (var connection = new SqliteConnection(GetConnectionString()))
-            {
-                connection.Open();
-                var command = connection.CreateCommand();
-                command.CommandText = "UPDATE SystemState SET InputFolder = @in, OutputFolder = @out WHERE Id = 1";
-                command.Parameters.AddWithValue("@in", inputFolder ?? "");
-                command.Parameters.AddWithValue("@out", outputFolder ?? "");
-                command.ExecuteNonQuery();
-            }
+            using var connection = new SqliteConnection(GetConnectionString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE SystemState SET InputFolder = @in, OutputFolder = @out WHERE Id = 1";
+            command.Parameters.AddWithValue("@in", inputFolder ?? "");
+            command.Parameters.AddWithValue("@out", outputFolder ?? "");
+            command.ExecuteNonQuery();
+        }
+
+        public static void SaveDispatchSettings(DispatchMode mode, string testRedirectEmail)
+        {
+            InitializeDatabase();
+            using var connection = new SqliteConnection(GetConnectionString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE SystemState SET DispatchMode = @mode, TestRedirectEmail = @testEmail WHERE Id = 1";
+            command.Parameters.AddWithValue("@mode", DispatchPolicy.ToDbString(mode));
+            command.Parameters.AddWithValue("@testEmail", (testRedirectEmail ?? "").Trim());
+            command.ExecuteNonQuery();
         }
 
         public static void SetHeartbeatAndStatus(string heartbeat, string status, int workerPid = 0)
         {
             InitializeDatabase();
-            using (var connection = new SqliteConnection(GetConnectionString()))
+            using var connection = new SqliteConnection(GetConnectionString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE SystemState SET LastHeartbeat = @hb, CurrentStatus = @st, WorkerPid = CASE WHEN @pid > 0 THEN @pid ELSE WorkerPid END WHERE Id = 1";
+            command.Parameters.AddWithValue("@hb", heartbeat);
+            command.Parameters.AddWithValue("@st", status);
+            command.Parameters.AddWithValue("@pid", workerPid);
+            command.ExecuteNonQuery();
+        }
+
+        public static void SetOffline(string status = "OFFLINE")
+        {
+            InitializeDatabase();
+            using var connection = new SqliteConnection(GetConnectionString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE SystemState SET LastHeartbeat = '', CurrentStatus = @st, WorkerPid = 0 WHERE Id = 1";
+            command.Parameters.AddWithValue("@st", status);
+            command.ExecuteNonQuery();
+        }
+
+        public static bool IsWorkerOnline(SystemState state, DateTime? nowOverride = null, Func<int, bool>? isProcessAliveCheck = null)
+        {
+            if (state == null) return false;
+            if (string.Equals(state.CurrentStatus, "OFFLINE", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (!DateTime.TryParse(state.LastHeartbeat, out DateTime hb))
+                return false;
+
+            DateTime now = nowOverride ?? DateTime.Now;
+            if ((now - hb).TotalSeconds > 30)
+                return false;
+
+            if (state.WorkerPid > 0)
             {
-                connection.Open();
-                var command = connection.CreateCommand();
-                command.CommandText = "UPDATE SystemState SET LastHeartbeat = @hb, CurrentStatus = @st, WorkerPid = CASE WHEN @pid > 0 THEN @pid ELSE WorkerPid END WHERE Id = 1";
-                command.Parameters.AddWithValue("@hb", heartbeat);
-                command.Parameters.AddWithValue("@st", status);
-                command.Parameters.AddWithValue("@pid", workerPid);
-                command.ExecuteNonQuery();
+                if (isProcessAliveCheck != null)
+                {
+                    return isProcessAliveCheck(state.WorkerPid);
+                }
+
+                try
+                {
+                    using var proc = System.Diagnostics.Process.GetProcessById(state.WorkerPid);
+                    if (proc.HasExited) return false;
+                }
+                catch (ArgumentException)
+                {
+                    // Process with this PID no longer exists
+                    return false;
+                }
+                catch
+                {
+                    // Access denied (e.g. elevated Windows Service under LocalSystem) — trust fresh heartbeat
+                }
             }
+
+            return true;
         }
 
         public static bool IsClockRollbackDetected(out string message)
@@ -143,12 +160,11 @@ namespace AutoEmailer
                 InitializeDatabase();
                 using var connection = new SqliteConnection(GetConnectionString());
                 connection.Open();
-                var command = connection.CreateCommand();
+                using var command = connection.CreateCommand();
                 command.CommandText = "SELECT Val FROM LicenseAudit WHERE Key = 'LastVerifiedUtc'";
                 var val = command.ExecuteScalar()?.ToString();
                 if (!string.IsNullOrEmpty(val) && DateTime.TryParse(val, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var lastUtc))
                 {
-                    // If current system time is rolled back behind last verified time by more than 2 hours
                     if (DateTime.UtcNow < lastUtc.AddHours(-2))
                     {
                         message = $"System clock anomaly detected. Current time ({DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC) is earlier than previous verified run ({lastUtc:yyyy-MM-dd HH:mm} UTC). Please correct your system clock.";
@@ -158,7 +174,7 @@ namespace AutoEmailer
             }
             catch
             {
-                // Fail-open on DB read error so it doesn't block legitimate users if SQLite is locked
+                // Fail-open on DB read error so transient lock doesn't terminate a valid licensed worker
             }
             return false;
         }
@@ -170,7 +186,7 @@ namespace AutoEmailer
                 InitializeDatabase();
                 using var connection = new SqliteConnection(GetConnectionString());
                 connection.Open();
-                var command = connection.CreateCommand();
+                using var command = connection.CreateCommand();
                 command.CommandText = @"
                     INSERT INTO LicenseAudit (Key, Val) VALUES ('LastVerifiedUtc', @val)
                     ON CONFLICT(Key) DO UPDATE SET Val = @val;

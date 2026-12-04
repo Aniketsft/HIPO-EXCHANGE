@@ -14,6 +14,15 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // Centralized bootstrap of SQLite database, schema, WAL mode, and migrations
+        DatabaseManager.InitializeDatabase();
+
+        if (args.Contains("--init-db-only"))
+        {
+            Console.WriteLine("[INFO] Database initialization complete.");
+            return;
+        }
+
         if (args.Contains("--service"))
         {
             try
@@ -27,30 +36,62 @@ static class Program
                 Environment.Exit(-1);
             }
 
-            bool createdNew;
-            using var mutex = new System.Threading.Mutex(true, @"Global\HIPODocs_Background_Worker_Mutex", out createdNew);
-            if (!createdNew)
+            using var mutex = new System.Threading.Mutex(false, @"Global\HIPODocs_Background_Worker_Mutex");
+            bool acquired = false;
+            try
+            {
+                acquired = mutex.WaitOne(TimeSpan.FromSeconds(3), false);
+            }
+            catch (System.Threading.AbandonedMutexException)
+            {
+                acquired = true;
+            }
+
+            if (!acquired)
             {
                 Console.WriteLine("[INFO] Another worker instance is already running. Exiting.");
                 return;
             }
 
-            Host.CreateDefaultBuilder(args)
-                .UseWindowsService(options =>
+            try
+            {
+                Host.CreateDefaultBuilder(args)
+                    .UseWindowsService(options =>
+                    {
+                        options.ServiceName = "HIPODocs";
+                    })
+                    .ConfigureServices(services => services.AddHostedService<HipodocWorker>())
+                    .Build()
+                    .Run();
+            }
+            finally
+            {
+                try
                 {
-                    options.ServiceName = "HIPODocs";
-                })
-                .ConfigureServices(services => services.AddHostedService<HipodocWorker>())
-                .Build()
-                .Run();
+                    mutex.ReleaseMutex();
+                }
+                catch { }
+            }
         }
         else
         {
-            // To customize application configuration such as set high DPI settings or default font,
-            // see https://aka.ms/applicationconfiguration.
             ApplicationConfiguration.Initialize();
             AppResources.Initialize();
-            Application.Run(new Form1());
+
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+            {
+                MessageBox.Show($"Fatal startup error:\n\n{e.ExceptionObject}", "HIPO Docs Fatal Startup Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            };
+
+            try
+            {
+                Application.Run(new Form1());
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Application crashed on launch:\n\n{ex.Message}\n\nStack Trace:\n{ex.StackTrace}", "HIPO Docs Startup Crash", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
     }    
 }

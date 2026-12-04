@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
@@ -9,7 +10,7 @@ namespace AutoEmailer
         public string Id { get; set; } = "";
         public SmtpConfig SmtpConfig { get; set; } = new SmtpConfig();
         public string SubjectTemplate { get; set; } = "";
-        public string HtmlTemplate { get; set; } = "<h1>Hello,</h1><p>Please find attached your documents.</p>";
+        public string HtmlTemplate { get; set; } = "";
         public string CC { get; set; } = "";
         public string BCC { get; set; } = "";
         public string StaticAttachmentPath { get; set; } = "";
@@ -27,6 +28,8 @@ namespace AutoEmailer
                 : filePath;
         }
 
+        public string FilePath => _filePath;
+
         public List<RptProfile> LoadProfiles()
         {
             if (!File.Exists(_filePath))
@@ -35,13 +38,80 @@ namespace AutoEmailer
             }
 
             var json = File.ReadAllText(_filePath);
-            return JsonSerializer.Deserialize<List<RptProfile>>(json) ?? new List<RptProfile>();
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return new List<RptProfile>();
+            }
+
+            var profiles = JsonSerializer.Deserialize<List<RptProfile>>(json);
+            if (profiles == null)
+            {
+                throw new InvalidDataException($"Profile file '{_filePath}' deserialized to null.");
+            }
+            return profiles;
         }
 
+        /// <summary>
+        /// Strictly loads and validates profiles.json — throws on missing file, invalid JSON,
+        /// duplicate IDs, or any incomplete profile (zero silent fallback).
+        /// </summary>
+        public List<RptProfile> LoadProfilesStrict()
+        {
+            if (!File.Exists(_filePath))
+            {
+                throw new FileNotFoundException($"Profile configuration file not found: '{_filePath}'.", _filePath);
+            }
+
+            List<RptProfile> profiles;
+            try
+            {
+                string json = File.ReadAllText(_filePath);
+                if (string.IsNullOrWhiteSpace(json))
+                    throw new InvalidDataException($"Profile file '{_filePath}' is empty.");
+
+                profiles = JsonSerializer.Deserialize<List<RptProfile>>(json)
+                    ?? throw new InvalidDataException($"Profile file '{_filePath}' deserialized to null.");
+            }
+            catch (JsonException jex)
+            {
+                throw new InvalidDataException($"Profile file '{_filePath}' contains invalid JSON: {jex.Message}", jex);
+            }
+
+            var errors = DispatchPolicy.ValidateAllProfiles(profiles);
+            if (errors.Count > 0)
+            {
+                throw new InvalidDataException($"Profile configuration validation failed: {string.Join(" | ", errors)}");
+            }
+
+            return profiles;
+        }
+
+        /// <summary>
+        /// Writes profiles.json atomically via a temp file + overwrite move so background workers
+        /// never read a partially written JSON file.
+        /// </summary>
         public void SaveProfiles(List<RptProfile> profiles)
         {
+            string? dir = Path.GetDirectoryName(_filePath);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
             var json = JsonSerializer.Serialize(profiles, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_filePath, json);
+            string tempPath = $"{_filePath}.tmp.{Guid.NewGuid():N}";
+            try
+            {
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, _filePath, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                {
+                    try { File.Delete(tempPath); } catch { }
+                }
+            }
         }
     }
 }

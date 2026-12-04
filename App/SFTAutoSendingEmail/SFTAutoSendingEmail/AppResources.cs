@@ -7,14 +7,14 @@ namespace AutoEmailer
 {
     public static class AppResources
     {
-        public static Icon AppIcon { get; private set; }
+        public static Icon? AppIcon { get; private set; }
 
         public static void Initialize()
         {
             try
             {
                 var assembly = Assembly.GetExecutingAssembly();
-                using (Stream stream = assembly.GetManifestResourceStream("AutoEmailer.app_icon.ico"))
+                using (Stream? stream = assembly.GetManifestResourceStream("AutoEmailer.app_icon.ico"))
                 {
                     if (stream != null)
                     {

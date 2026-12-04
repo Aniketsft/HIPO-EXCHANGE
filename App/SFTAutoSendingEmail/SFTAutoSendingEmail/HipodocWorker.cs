@@ -1,136 +1,176 @@
 using System;
-using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.WindowsServices;
 
 namespace AutoEmailer
 {
     public class HipodocWorker : BackgroundService
     {
+        private readonly IHostApplicationLifetime _appLifetime;
+        private readonly Func<bool> _isWindowsServiceCheck;
         private FolderMonitor? _folderMonitor;
         private bool _isRunning = false;
-        private int? _parentPid;
+        private string _lastStartupBlockReason = "";
 
-        public HipodocWorker()
+        public HipodocWorker(IHostApplicationLifetime appLifetime)
+            : this(appLifetime, WindowsServiceHelpers.IsWindowsService)
         {
-            var args = Environment.GetCommandLineArgs();
-            foreach (var arg in args)
-            {
-                if (arg.StartsWith("--parent-pid=", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (int.TryParse(arg.Substring("--parent-pid=".Length), out int pid))
-                    {
-                        _parentPid = pid;
-                    }
-                }
-            }
         }
+
+        public HipodocWorker(IHostApplicationLifetime appLifetime, Func<bool> isWindowsServiceCheck)
+        {
+            _appLifetime = appLifetime ?? throw new ArgumentNullException(nameof(appLifetime));
+            _isWindowsServiceCheck = isWindowsServiceCheck ?? WindowsServiceHelpers.IsWindowsService;
+        }
+
+        /// <summary>
+        /// Determines whether a STOP command should terminate the worker host process.
+        /// Detached GUI-launched workers exit cleanly on Stop Engine; installed Windows Services remain in standby.
+        /// </summary>
+        public static bool ShouldTerminateOnStopCommand(bool isWindowsService) => !isWindowsService;
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            HipodocLogger.Info("Worker", $"Worker started. PID: {Environment.ProcessId}. Monitored Parent PID: {_parentPid?.ToString() ?? "None"}");
+            bool isWindowsService = _isWindowsServiceCheck();
+            bool shouldStopHost = false;
+            string exitStatus = "OFFLINE";
+
+            HipodocLogger.Info("Worker", $"Worker started. PID: {Environment.ProcessId}. Mode: {(isWindowsService ? "Windows Service" : "Detached Background Service")}");
 
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
-                    // 1. Parent GUI Watchdog: Auto-terminate if GUI was closed or crashed
-                    if (_parentPid.HasValue)
-                    {
-                        bool parentDead = false;
-                        try
-                        {
-                            var parent = Process.GetProcessById(_parentPid.Value);
-                            if (parent.HasExited) parentDead = true;
-                        }
-                        catch
-                        {
-                            parentDead = true;
-                        }
-
-                        if (parentDead)
-                        {
-                            HipodocLogger.Info("Worker", $"Parent GUI (PID {_parentPid}) exited. Auto-terminating background worker.");
-                            break;
-                        }
-                    }
-
-                    // 2. Continuous License Validation: Auto-terminate if license is expired, missing, or clock rolled back
+                    // 1. Continuous License Validation
                     var lic = LicenseValidator.TryValidate();
                     if (!lic.IsValid)
                     {
                         HipodocLogger.Error("Worker", $"License is invalid ({lic.State}): {lic.Message}. Terminating worker process.");
-                        SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), "LICENSE_INVALID");
                         SystemStateManager.SetCommand("STOP");
                         if (_isRunning && _folderMonitor != null)
                         {
-                            _folderMonitor.Stop();
+                            await _folderMonitor.StopGracefullyAsync(TimeSpan.FromSeconds(10));
                             _folderMonitor = null;
                             _isRunning = false;
                         }
+                        exitStatus = "LICENSE_INVALID";
+                        shouldStopHost = true;
                         break;
                     }
 
                     SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), _isRunning ? "RUNNING" : "STOPPED", Environment.ProcessId);
-                    
+
                     var state = SystemStateManager.GetState();
                     string command = state.EngineCommand;
 
                     if (command == "KILL")
                     {
-                        HipodocLogger.Info("Worker", "Received KILL command from GUI. Terminating worker process.");
+                        HipodocLogger.Info("Worker", "Received KILL command. Terminating worker process.");
+                        shouldStopHost = true;
                         break;
                     }
                     else if (command == "START" && !_isRunning)
                     {
-                        var profileManager = new ProfileManager();
-                        var profiles = profileManager.LoadProfiles();
-                        string inputFolder = !string.IsNullOrWhiteSpace(state.InputFolder)
-                            ? state.InputFolder
-                            : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Input");
-                        string outputFolder = !string.IsNullOrWhiteSpace(state.OutputFolder)
-                            ? state.OutputFolder
-                            : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Output");
+                        // Zero-fallback folder enforcement: never fall back to local default Input/Output directories
+                        if (string.IsNullOrWhiteSpace(state.InputFolder) || string.IsNullOrWhiteSpace(state.OutputFolder))
+                        {
+                            string blockMsg = "InputFolder and OutputFolder must be explicitly configured before starting the engine. Local fallback folders are disabled.";
+                            if (_lastStartupBlockReason != blockMsg)
+                            {
+                                _lastStartupBlockReason = blockMsg;
+                                HipodocLogger.LogStage("ERROR", "SERVICE", "WORKER", "", "", "BLOCKED", "FOLDERS-NOT-CONFIGURED", blockMsg);
+                            }
+                            await Task.Delay(1000, stoppingToken);
+                            continue;
+                        }
 
-                        _folderMonitor = new FolderMonitor(inputFolder, outputFolder, profiles);
+                        List<RptProfile> profiles;
+                        try
+                        {
+                            var profileManager = new ProfileManager();
+                            profiles = profileManager.LoadProfilesStrict();
+                        }
+                        catch (Exception profEx)
+                        {
+                            string blockMsg = $"Cannot start engine — profile validation failed: {profEx.Message}";
+                            if (_lastStartupBlockReason != blockMsg)
+                            {
+                                _lastStartupBlockReason = blockMsg;
+                                HipodocLogger.LogStage("ERROR", "SERVICE", "WORKER", "", "", "BLOCKED", "CONFIG-CORRUPT", blockMsg);
+                            }
+                            await Task.Delay(1000, stoppingToken);
+                            continue;
+                        }
+
+                        _lastStartupBlockReason = "";
+                        _folderMonitor = new FolderMonitor(state.InputFolder, state.OutputFolder, profiles);
                         _folderMonitor.Start();
                         _isRunning = true;
                         SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), "RUNNING", Environment.ProcessId);
                         HipodocLogger.LogStage("INFO", "SERVICE", "WORKER", "", "", "RUNNING", "",
-                            $"Engine STARTED. Monitoring Input: '{inputFolder}' | Archive: '{outputFolder}'");
+                            $"Engine STARTED ({state.DispatchMode}). Monitoring Input: '{state.InputFolder}' | Output: '{state.OutputFolder}'");
                     }
-                    else if (command == "STOP" && _isRunning)
+                    else if (command == "STOP")
                     {
-                        _folderMonitor?.Stop();
-                        _folderMonitor = null;
-                        _isRunning = false;
+                        if (_isRunning && _folderMonitor != null)
+                        {
+                            await _folderMonitor.StopGracefullyAsync(TimeSpan.FromSeconds(15));
+                            _folderMonitor = null;
+                            _isRunning = false;
+                            HipodocLogger.LogStage("INFO", "SERVICE", "WORKER", "", "", "STOPPED", "", "Engine STOPPED by user.");
+                        }
+
+                        if (ShouldTerminateOnStopCommand(isWindowsService))
+                        {
+                            HipodocLogger.Info("Worker", "Detached background worker exiting cleanly after Stop Engine command.");
+                            shouldStopHost = true;
+                            break;
+                        }
+
                         SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), "STOPPED", Environment.ProcessId);
-                        HipodocLogger.LogStage("INFO", "SERVICE", "WORKER", "", "", "STOPPED", "", "Engine STOPPED.");
                     }
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
                 }
                 catch (Exception ex)
                 {
                     HipodocLogger.Error("Worker", $"Worker error: {ex.Message}");
                 }
 
-                await Task.Delay(1000, stoppingToken);
+                try
+                {
+                    await Task.Delay(1000, stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
             }
 
             if (_isRunning && _folderMonitor != null)
             {
                 try
                 {
-                    _folderMonitor.Stop();
+                    await _folderMonitor.StopGracefullyAsync(TimeSpan.FromSeconds(15));
                 }
                 catch { }
                 _folderMonitor = null;
                 _isRunning = false;
             }
 
-            SystemStateManager.SetHeartbeatAndStatus(DateTime.Now.ToString("o"), "OFFLINE");
-            HipodocLogger.Info("Worker", "Worker process shutdown complete.");
+            SystemStateManager.SetOffline(exitStatus);
+            HipodocLogger.Info("Worker", $"Worker process shutdown complete (Status: {exitStatus}).");
+
+            if (shouldStopHost && !stoppingToken.IsCancellationRequested)
+            {
+                _appLifetime.StopApplication();
+            }
         }
     }
 }

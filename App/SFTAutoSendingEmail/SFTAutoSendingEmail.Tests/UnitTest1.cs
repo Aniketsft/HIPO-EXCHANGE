@@ -138,13 +138,14 @@ public class SubjectFormatterTests
     }
 
     [Fact]
-    public void Format_FallsBack_To_FromName_When_CompanyName_Missing()
+    public void Format_Throws_When_CompanyName_Missing_ZeroFallback()
     {
         var profile = new RptProfile
         {
-            Id = "SOA",
+            Id = "ML01-SOA",
             SubjectTemplate = "Statement from {CompanyName} - Doc: {DocumentNumber}",
-            SmtpConfig = new SmtpConfig { FromName = "Hipo Exchange Global" }
+            HtmlTemplate = "<p>Body</p>",
+            SmtpConfig = new SmtpConfig { FromName = "Mediatiz Ltd" }
         };
 
         var email = new PendingEmail
@@ -153,9 +154,10 @@ public class SubjectFormatterTests
             EmailAddress = "accounts@client.com"
         };
 
-        string subject = SubjectFormatter.Format(profile, "accounts@client.com", new[] { "SOA-883.pdf" }, new[] { email });
+        var ex = Assert.Throws<TemplateValidationException>(() =>
+            SubjectFormatter.Format(profile, "accounts@client.com", new[] { "SOA-883.pdf" }, new[] { email }));
 
-        Assert.Equal("Statement from Hipo Exchange Global - Doc: SOA-883", subject);
+        Assert.Equal("UNRESOLVED-TOKEN", ex.ErrorCode);
     }
 
     [Fact]
@@ -249,7 +251,7 @@ public class SubjectFormatterTests
 
         var email = new PendingEmail
         {
-            DocumentNumber = "Document", // Generic fallback name
+            DocumentNumber = "",
             EmailAddress = "test@corp.com"
         };
         email.MetadataJson = JsonSerializer.Serialize(new Dictionary<string, string>

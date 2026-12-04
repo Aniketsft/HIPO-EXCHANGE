@@ -484,3 +484,4 @@ $RECYCLE.BIN/
 *.zip
 dist/
 dist-release/
+dist*/

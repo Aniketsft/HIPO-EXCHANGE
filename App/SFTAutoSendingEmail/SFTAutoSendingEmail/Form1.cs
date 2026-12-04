@@ -13,79 +13,84 @@ namespace AutoEmailer
 {
     public partial class Form1 : MaterialForm
     {
-        private ProfileManager _profileManager;
-        private BindingList<RptProfile> _profilesBinding;
+        private ProfileManager _profileManager = null!;
+        private BindingList<RptProfile> _profilesBinding = null!;
 
-        private MaterialTextBox txtInputFolder;
-        private MaterialTextBox txtOutputFolder;
-        private MaterialButton btnStart;
-        private MaterialButton btnStop;
-        private RichTextBox rtbLogs;
+        private MaterialTextBox txtInputFolder = null!;
+        private MaterialTextBox txtOutputFolder = null!;
+        private MaterialComboBox cmbDispatchMode = null!;
+        private MaterialTextBox txtTestRedirectEmail = null!;
+        private Label lblDispatchBanner = null!;
+        private bool _isLoadingSettings;
+        private DispatchMode _lastDispatchMode = DispatchMode.Live;
+        private MaterialButton btnStart = null!;
+        private MaterialButton btnStop = null!;
+        private RichTextBox rtbLogs = null!;
         
-        private ListBox lstProfiles;
-        private MaterialButton btnAddProfile;
-        private MaterialButton btnDuplicateProfile;
-        private MaterialButton btnDeleteProfile;
+        private ListBox lstProfiles = null!;
+        private MaterialButton btnAddProfile = null!;
+        private MaterialButton btnDuplicateProfile = null!;
+        private MaterialButton btnDeleteProfile = null!;
         private RptProfile? _activeProfile;
         private bool _isPopulatingForm;
         private bool _hasUnsavedChanges;
         
-        private MaterialTextBox txtProfileId;
-        private MaterialTextBox txtCC;
-        private MaterialTextBox txtBCC;
-        private MaterialTextBox txtHost;
-        private MaterialTextBox txtPort;
-        private MaterialTextBox txtUsername;
-        private MaterialTextBox txtPassword;
-        private MaterialSwitch chkUseSsl;
-        private MaterialComboBox cmbCertMode;
-        private MaterialTextBox txtThumbprint;
-        private MaterialButton btnFetchCert;
-        private MaterialCheckbox chkEnableEncryption;
-        private MaterialTextBox txtSubject;
-        private SplitContainer splitProfiles;
-        private Panel pnlProfileDetails;
-        private TableLayoutPanel detailsGrid;
+        private MaterialTextBox txtProfileId = null!;
+        private MaterialTextBox txtCC = null!;
+        private MaterialTextBox txtBCC = null!;
+        private MaterialTextBox txtHost = null!;
+        private MaterialTextBox txtPort = null!;
+        private MaterialTextBox txtUsername = null!;
+        private MaterialTextBox txtPassword = null!;
+        private MaterialSwitch chkUseSsl = null!;
+        private MaterialComboBox cmbCertMode = null!;
+        private MaterialTextBox txtThumbprint = null!;
+        private MaterialButton btnFetchCert = null!;
+        private MaterialCheckbox chkEnableEncryption = null!;
+        private MaterialTextBox txtSubject = null!;
+        private SplitContainer splitProfiles = null!;
+        private Panel pnlProfileDetails = null!;
+        private TableLayoutPanel detailsGrid = null!;
         private int _templateRowIndex;
-        private MaterialTextBox txtFromName;
-        private MaterialTextBox txtFromAddress;
-        private TextBox rtbHtmlTemplate;
+        private MaterialTextBox txtFromName = null!;
+        private MaterialTextBox txtFromAddress = null!;
+        private TextBox rtbHtmlTemplate = null!;
         
-        private MaterialButton btnTestConnection;
-        private MaterialButton btnSaveProfiles;
-        private WebBrowser webPreview;
-        private MaterialTextBox txtStaticAttachment;
-        private MaterialButton btnBrowseStaticAttachment;
+        private MaterialButton btnTestConnection = null!;
+        private MaterialButton btnSaveProfiles = null!;
+        private WebBrowser webPreview = null!;
+        private MaterialTextBox txtStaticAttachment = null!;
+        private MaterialButton btnBrowseStaticAttachment = null!;
         
         // Log Dashboard Controls
-        private MaterialComboBox cmbLogDates;
-        private DataGridView dgvLogs;
-        private MaterialTextBox txtFilterEmail;
-        private MaterialTextBox txtFilterLevel;
-        private MaterialButton btnLoadLogs;
+        private MaterialComboBox cmbLogDates = null!;
+        private DataGridView dgvLogs = null!;
+        private MaterialTextBox txtFilterEmail = null!;
+        private MaterialTextBox txtFilterLevel = null!;
+        private MaterialButton btnLoadLogs = null!;
 
-        private Label lblLicenseStatus;
-        private Label lblLicenseDetails;
-        private MaterialButton btnUploadLicense;
+        private Label lblLicenseStatus = null!;
+        private Label lblLicenseDetails = null!;
+        private MaterialButton btnUploadLicense = null!;
 
-        private MaterialTabControl tabControl;
-        private Label lblServiceStatus;
-        private System.Windows.Forms.Timer _statusTimer;
+        private MaterialTabControl tabControl = null!;
+        private Label lblServiceStatus = null!;
+        private System.Windows.Forms.Timer _statusTimer = null!;
 
         public Form1()
         {
             _profileManager = new ProfileManager();
-            var loaded = _profileManager.LoadProfiles();
-            if (!loaded.Any())
+            List<RptProfile> loaded;
+            try
             {
-                loaded.Add(new RptProfile
-                {
-                    Id = "INV",
-                    SubjectTemplate = "Invoice {DocumentNumber} - {CompanyName}",
-                    HtmlTemplate = "<h1>Invoice {DocumentNumber}</h1><p>Dear {CompanyName},</p><p>Please find attached your invoice {DocumentNumber}.</p>",
-                    SmtpConfig = new SmtpConfig { Host = "smtp.example.com", Port = 587, FromName = "Hipo_Exchange" }
-                });
-                _profileManager.SaveProfiles(loaded);
+                loaded = _profileManager.LoadProfiles();
+            }
+            catch (Exception ex)
+            {
+                loaded = new List<RptProfile>();
+                MessageBox.Show(
+                    $"Failed to load profiles.json:\n\n{ex.Message}\n\nEngine startup will remain blocked until valid profiles are configured and saved.",
+                    "Profile Configuration Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             _profilesBinding = new BindingList<RptProfile>(loaded);
 
@@ -106,21 +111,13 @@ namespace AutoEmailer
             var initLic = LicenseValidator.TryValidate();
             if (!initLic.IsValid)
             {
-                KillBackgroundWorkers();
                 SystemStateManager.SetCommand("STOP");
                 UpdateEngineStatusUI("LICENSE_INVALID", true, 0);
             }
             else
             {
                 var curInitState = SystemStateManager.GetState();
-                bool curInitOffline = true;
-                if (DateTime.TryParse(curInitState.LastHeartbeat, out DateTime initHb))
-                {
-                    if ((DateTime.Now - initHb).TotalSeconds <= 30)
-                    {
-                        curInitOffline = false;
-                    }
-                }
+                bool curInitOffline = !SystemStateManager.IsWorkerOnline(curInitState);
                 UpdateEngineStatusUI(curInitState.CurrentStatus, curInitOffline, curInitState.WorkerPid);
             }
         }
@@ -203,20 +200,74 @@ namespace AutoEmailer
             var dash = NewGrid(0, 100);
             dash.BackColor = Color.White;
 
-            txtInputFolder = Stretch(new MaterialTextBox { Hint = "Input folder path" });
-            txtOutputFolder = Stretch(new MaterialTextBox { Hint = "Output / archive folder path" });
+            lblDispatchBanner = new Label
+            {
+                Text = "",
+                AutoSize = false,
+                Height = 32,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+                ForeColor = Color.White,
+                BackColor = Color.ForestGreen,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+
+            txtInputFolder = Stretch(new MaterialTextBox { Hint = "Input folder path (required — incoming Sage X3 PDFs)" });
+            txtOutputFolder = Stretch(new MaterialTextBox { Hint = "Output / Archive / Skipped / Failed folder path (required)" });
+
+            cmbDispatchMode = Stretch(new MaterialComboBox { Hint = "Dispatch Mode" });
+            cmbDispatchMode.Items.AddRange(new object[]
+            {
+                "DRY RUN (Validate only — no emails sent)",
+                "TEST REDIRECT (Redirect all emails to Test Email)",
+                "LIVE (Production — sends to real recipients)"
+            });
+            cmbDispatchMode.SelectedIndex = (int)DispatchMode.Live;
+            cmbDispatchMode.SelectedIndexChanged += CmbDispatchMode_SelectedIndexChanged;
+
+            txtTestRedirectEmail = Stretch(new MaterialTextBox { Hint = "Test Redirect Email (used when Dispatch Mode = TEST REDIRECT)" });
+            txtTestRedirectEmail.TextChanged += (s, e) =>
+            {
+                if (_isLoadingSettings) return;
+                var mode = GetSelectedDispatchMode();
+                SystemStateManager.SaveDispatchSettings(mode, txtTestRedirectEmail.Text.Trim());
+                UpdateDispatchModeBanner(mode);
+            };
 
             int r = AddRow(dash);
+            Place(dash, lblDispatchBanner, 0, r, 2);
+            r = AddRow(dash);
             Place(dash, NewLabel("Input Folder (X3 Output):"), 0, r);
             Place(dash, txtInputFolder, 1, r);
             r = AddRow(dash);
             Place(dash, NewLabel("Output/Archive Folder:"), 0, r);
             Place(dash, txtOutputFolder, 1, r);
+            r = AddRow(dash);
+            Place(dash, NewLabel("Dispatch Mode:"), 0, r);
+            Place(dash, cmbDispatchMode, 1, r);
+            r = AddRow(dash);
+            Place(dash, NewLabel("Test Redirect Email:"), 0, r);
+            Place(dash, txtTestRedirectEmail, 1, r);
 
             btnStart = new MaterialButton { Text = "Start Engine", AutoSize = true };
             btnStart.Click += BtnStart_Click;
             btnStop = new MaterialButton { Text = "Stop Engine", AutoSize = true };
             btnStop.Click += BtnStop_Click;
+            var btnOpenLogs = new MaterialButton { Text = "Open Logs Folder", AutoSize = true };
+            btnOpenLogs.Click += (s, e) =>
+            {
+                try
+                {
+                    string logDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
+                    if (!Directory.Exists(logDir)) Directory.CreateDirectory(logDir);
+                    Process.Start(new ProcessStartInfo { FileName = logDir, UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Unable to open logs directory: {ex.Message}", "Logs Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            };
             lblServiceStatus = new Label
             {
                 Text = "SERVICE STATUS UNKNOWN",
@@ -225,7 +276,7 @@ namespace AutoEmailer
                 Margin = new Padding(15, 14, 3, 3)
             };
             var dashButtons = NewFlow();
-            dashButtons.Controls.AddRange(new Control[] { btnStart, btnStop, lblServiceStatus });
+            dashButtons.Controls.AddRange(new Control[] { btnStart, btnStop, btnOpenLogs, lblServiceStatus });
             r = AddRow(dash);
             Place(dash, dashButtons, 0, r, 2);
 
@@ -248,7 +299,7 @@ namespace AutoEmailer
             profRoot.BackColor = Color.White;
 
             r = AddRow(profRoot);
-            Place(profRoot, NewLabel("Manage your dynamic RPT email profiles here. The 'Id' field matches the TYPE: tag in the PDF."), 0, r);
+            Place(profRoot, NewLabel("Manage RPT profiles. Profile ID MUST start with the Sage X3 Site code followed by '-' (e.g. ML01-INV-FRA)."), 0, r);
 
             splitProfiles = new SplitContainer
             {
@@ -558,7 +609,7 @@ namespace AutoEmailer
             }
         }
 
-        private void BtnLoadLogs_Click(object sender, EventArgs e)
+        private void BtnLoadLogs_Click(object? sender, EventArgs e)
         {
             if (cmbLogDates.SelectedItem == null) return;
             string dateStr = cmbLogDates.SelectedItem?.ToString() ?? "";
@@ -584,7 +635,7 @@ namespace AutoEmailer
             }
         }
 
-        private void FilterLogs(object sender, EventArgs e)
+        private void FilterLogs(object? sender, EventArgs e)
         {
             var filtered = _currentLogs.AsEnumerable();
             if (!string.IsNullOrWhiteSpace(txtFilterEmail.Text))
@@ -611,10 +662,11 @@ namespace AutoEmailer
         private void DisplayLogs(List<LogEntry> logs)
         {
             dgvLogs.DataSource = null;
-            dgvLogs.DataSource = logs;
+            // Most recent log entry at the top (Row 0)
+            dgvLogs.DataSource = logs.AsEnumerable().Reverse().ToList();
         }
 
-        private void LstProfiles_SelectedIndexChanged(object sender, EventArgs e)
+        private void LstProfiles_SelectedIndexChanged(object? sender, EventArgs e)
         {
             if (_isPopulatingForm) return;
 
@@ -654,17 +706,17 @@ namespace AutoEmailer
             }
         }
 
-        private void BtnAddProfile_Click(object sender, EventArgs e)
+        private void BtnAddProfile_Click(object? sender, EventArgs e)
         {
             SyncFormToActiveProfile();
 
-            string newId = GenerateUniqueProfileId("NEW");
+            string newId = GenerateUniqueProfileId("SITE-NEW");
             var newProfile = new RptProfile
             {
                 Id = newId,
                 SubjectTemplate = "Document {DocumentNumber} - {CompanyName}",
                 HtmlTemplate = "<h1>Document {DocumentNumber}</h1><p>Dear {CompanyName},</p><p>Please find attached your document.</p>",
-                SmtpConfig = new SmtpConfig { FromName = "Hipo_Exchange" }
+                SmtpConfig = new SmtpConfig { Port = 25, FromName = "", FromAddress = "" }
             };
             _profilesBinding.Add(newProfile);
             lstProfiles.SelectedItem = newProfile;
@@ -672,13 +724,13 @@ namespace AutoEmailer
             _hasUnsavedChanges = true;
         }
 
-        private void BtnDuplicateProfile_Click(object sender, EventArgs e)
+        private void BtnDuplicateProfile_Click(object? sender, EventArgs e)
         {
             SyncFormToActiveProfile();
 
             if (lstProfiles.SelectedItem is RptProfile selected)
             {
-                string baseId = string.IsNullOrWhiteSpace(selected.Id) ? "PROFILE" : selected.Id.Trim();
+                string baseId = string.IsNullOrWhiteSpace(selected.Id) ? "SITE-PROFILE" : selected.Id.Trim();
                 string newId = GenerateUniqueProfileId(baseId + "_COPY");
                 var duplicate = CloneProfile(selected, newId);
 
@@ -686,6 +738,10 @@ namespace AutoEmailer
                 lstProfiles.SelectedItem = duplicate;
                 txtProfileId.Focus();
                 _hasUnsavedChanges = true;
+
+                MessageBox.Show(
+                    "Profile duplicated.\n\nFor safety, 'From Name' and 'From Address' were cleared — please set the exact Site prefix ID and sender details before saving.",
+                    "Profile Duplicated", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             else
             {
@@ -693,7 +749,7 @@ namespace AutoEmailer
             }
         }
 
-        private void BtnDeleteProfile_Click(object sender, EventArgs e)
+        private void BtnDeleteProfile_Click(object? sender, EventArgs e)
         {
             if (lstProfiles.SelectedItem is RptProfile p)
             {
@@ -705,7 +761,13 @@ namespace AutoEmailer
                         _activeProfile = null;
                     }
                     _profilesBinding.Remove(p);
-                    _profileManager.SaveProfiles(_profilesBinding.ToList());
+                    var profileList = _profilesBinding.ToList();
+                    _profileManager.SaveProfiles(profileList);
+                    try
+                    {
+                        DispatchPolicy.EnsureProfileArchiveFolders(txtOutputFolder.Text.Trim(), profileList);
+                    }
+                    catch { }
                     _hasUnsavedChanges = false;
                     MessageBox.Show("Profile deleted and changes saved.", "Deleted", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
@@ -767,8 +829,9 @@ namespace AutoEmailer
                     UseSsl = source.SmtpConfig.UseSsl,
                     CertTrustMode = source.SmtpConfig.CertTrustMode,
                     PinnedThumbprint = source.SmtpConfig.PinnedThumbprint,
-                    FromName = source.SmtpConfig.FromName,
-                    FromAddress = source.SmtpConfig.FromAddress
+                    // Clear sender identity on duplicate so another company's sender is never silently inherited
+                    FromName = "",
+                    FromAddress = ""
                 }
             };
         }
@@ -782,12 +845,21 @@ namespace AutoEmailer
             };
         }
 
-        private void BtnFetchCert_Click(object sender, EventArgs e)
+        private void BtnFetchCert_Click(object? sender, EventArgs e)
         {
             try
             {
-                int.TryParse(txtPort.Text, out int port);
-                var info = SmtpCertValidator.FetchCertificate(txtHost.Text, port, chkUseSsl.Checked);
+                if (string.IsNullOrWhiteSpace(txtHost.Text))
+                {
+                    MessageBox.Show("Please enter an SMTP Host first.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (!int.TryParse(txtPort.Text, out int port) || port < 1 || port > 65535)
+                {
+                    MessageBox.Show("Please enter a valid SMTP Port (1 - 65535).", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                var info = SmtpCertValidator.FetchCertificate(txtHost.Text.Trim(), port, chkUseSsl.Checked);
                 var msg = $"Pin this {(info.IsCa ? "CA (root) certificate" : "server certificate")}?\n\n" +
                           $"Subject: {info.Subject}\nIssuer: {info.Issuer}\nExpires: {info.NotAfter:yyyy-MM-dd}\n" +
                           $"SHA-256: {info.Thumbprint}\n\nVerify this thumbprint with your IT team before trusting it.";
@@ -803,22 +875,43 @@ namespace AutoEmailer
             }
         }
 
-        private void BtnTestConnection_Click(object sender, EventArgs e)
+        private void BtnTestConnection_Click(object? sender, EventArgs e)
         {
             try
             {
-                using (var client = new MailKit.Net.Smtp.SmtpClient())
+                if (string.IsNullOrWhiteSpace(txtHost.Text))
                 {
-                    int.TryParse(txtPort.Text, out int port);
+                    MessageBox.Show("Please enter an SMTP Host.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (!int.TryParse(txtPort.Text, out int port) || port < 1 || port > 65535)
+                {
+                    MessageBox.Show("Please enter a valid SMTP Port (1 - 65535). No default port fallback is used.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                using (var client = new MailKit.Net.Smtp.SmtpClient { Timeout = 15_000 })
+                {
                     client.ServerCertificateValidationCallback = SmtpCertValidator.Create(BuildTrustConfigFromForm());
-                    client.Connect(txtHost.Text, port == 0 ? 587 : port, chkUseSsl.Checked ? MailKit.Security.SecureSocketOptions.StartTls : MailKit.Security.SecureSocketOptions.Auto);
+                    client.Connect(txtHost.Text.Trim(), port, chkUseSsl.Checked ? MailKit.Security.SecureSocketOptions.StartTls : MailKit.Security.SecureSocketOptions.Auto);
                     if (!string.IsNullOrEmpty(txtUsername.Text) && !string.IsNullOrEmpty(txtPassword.Text))
                     {
                         client.Authenticate(txtUsername.Text, txtPassword.Text);
                     }
+                    var caps = client.Capabilities;
                     client.Disconnect(true);
+
+                    string authStatus = (!string.IsNullOrEmpty(txtUsername.Text) && !string.IsNullOrEmpty(txtPassword.Text))
+                        ? $"Authenticated as: {txtUsername.Text}"
+                        : "Anonymous (Unauthenticated Port 25 Relay)";
+
+                    MessageBox.Show(
+                        $"Connection to {txtHost.Text.Trim()}:{port} was SUCCESSFUL!\n\n" +
+                        $"Auth: {authStatus}\n" +
+                        $"Server Capabilities: {caps}\n\n" +
+                        "Note: If sending to external domains (e.g. Gmail, Outlook) via an anonymous relay, please ensure your mail server connector is authorized to relay to external domains.",
+                        "SMTP Connection Test", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
-                MessageBox.Show("Connection successful!", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
@@ -826,58 +919,122 @@ namespace AutoEmailer
             }
         }
 
-        private void BtnSaveProfiles_Click(object sender, EventArgs e)
+        private void BtnSaveProfiles_Click(object? sender, EventArgs e)
         {
             SyncFormToActiveProfile();
 
-            // Validation 1: Check empty IDs
-            if (_profilesBinding.Any(p => string.IsNullOrWhiteSpace(p.Id)))
+            var errors = DispatchPolicy.ValidateAllProfiles(_profilesBinding.ToList());
+            if (errors.Count > 0)
             {
-                MessageBox.Show("Profile ID cannot be empty. Please ensure all profiles have a valid ID.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(
+                    "Cannot save profiles — please fix the following validation errors:\n\n• " + string.Join("\n• ", errors.Take(12)),
+                    "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            // Validation 2: Check duplicate IDs
-            var duplicate = _profilesBinding.GroupBy(p => p.Id.Trim(), StringComparer.OrdinalIgnoreCase)
-                                            .FirstOrDefault(g => g.Count() > 1);
-            if (duplicate != null)
+            var profileList = _profilesBinding.ToList();
+            _profileManager.SaveProfiles(profileList);
+            try
             {
-                MessageBox.Show($"Duplicate Profile ID '{duplicate.Key}' detected. Each profile must have a unique ID.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
+                DispatchPolicy.EnsureProfileArchiveFolders(txtOutputFolder.Text.Trim(), profileList);
             }
-
-            _profileManager.SaveProfiles(_profilesBinding.ToList());
+            catch (Exception dirEx)
+            {
+                HipodocLogger.Warn("Form1", $"Profiles saved, but could not pre-create archive folders: {dirEx.Message}");
+            }
             _hasUnsavedChanges = false;
             _profilesBinding.ResetBindings();
-            MessageBox.Show("Profiles successfully saved to JSON database.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Profiles validated and saved atomically to profiles.json.\nArchive folders for each profile are ready under Output\\Archive\\<ProfileId>.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private DispatchMode GetSelectedDispatchMode()
+        {
+            return cmbDispatchMode.SelectedIndex switch
+            {
+                0 => DispatchMode.DryRun,
+                1 => DispatchMode.TestRedirect,
+                _ => DispatchMode.Live
+            };
+        }
+
+        private void CmbDispatchMode_SelectedIndexChanged(object? sender, EventArgs e)
+        {
+            if (_isLoadingSettings) return;
+
+            var selected = GetSelectedDispatchMode();
+            if (selected == DispatchMode.Live && _lastDispatchMode != DispatchMode.Live)
+            {
+                var confirm = MessageBox.Show(
+                    "Switch Dispatch Mode to LIVE (Production)?\n\nAll valid emails will be delivered to real customer email addresses.",
+                    "Confirm LIVE Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (confirm != DialogResult.Yes)
+                {
+                    _isLoadingSettings = true;
+                    cmbDispatchMode.SelectedIndex = (int)_lastDispatchMode;
+                    _isLoadingSettings = false;
+                    return;
+                }
+            }
+
+            _lastDispatchMode = selected;
+            txtTestRedirectEmail.Enabled = (selected == DispatchMode.TestRedirect);
+            SystemStateManager.SaveDispatchSettings(selected, txtTestRedirectEmail.Text.Trim());
+            UpdateDispatchModeBanner(selected);
+        }
+
+        private void UpdateDispatchModeBanner(DispatchMode mode)
+        {
+            switch (mode)
+            {
+                case DispatchMode.DryRun:
+                    lblDispatchBanner.Text = "DRY RUN MODE ACTIVE — All validation runs normally, ZERO emails will be sent via SMTP";
+                    lblDispatchBanner.BackColor = Color.SteelBlue;
+                    break;
+                case DispatchMode.TestRedirect:
+                    string target = string.IsNullOrWhiteSpace(txtTestRedirectEmail.Text)
+                        ? "<SET TEST EMAIL>"
+                        : txtTestRedirectEmail.Text.Trim();
+                    lblDispatchBanner.Text = $"TEST REDIRECT MODE ACTIVE — All emails redirected to: {target} (CC/BCC stripped)";
+                    lblDispatchBanner.BackColor = Color.DarkOrange;
+                    break;
+                default:
+                    lblDispatchBanner.Text = "LIVE PRODUCTION MODE — Strict Site-Prefix & Zero-Fallback Validation Active";
+                    lblDispatchBanner.BackColor = Color.ForestGreen;
+                    break;
+            }
         }
 
         private void LoadSettings()
         {
-            var state = SystemStateManager.GetState();
-            string defaultInput = @"D:\ZSFT\Hipo Exchange\Input";
-            string defaultOutput = @"D:\ZSFT\Hipo Exchange\Output";
+            _isLoadingSettings = true;
+            try
+            {
+                var state = SystemStateManager.GetState();
+                txtInputFolder.Text = state.InputFolder ?? "";
+                txtOutputFolder.Text = state.OutputFolder ?? "";
 
-            if (!string.IsNullOrWhiteSpace(state.InputFolder))
-            {
-                txtInputFolder.Text = state.InputFolder;
+                DispatchMode mode = DispatchMode.Live;
+                try { mode = DispatchPolicy.ParseDispatchMode(state.DispatchMode); } catch { mode = DispatchMode.Live; }
+                _lastDispatchMode = mode;
+
+                cmbDispatchMode.SelectedIndex = (int)mode;
+                txtTestRedirectEmail.Text = state.TestRedirectEmail ?? "";
+                txtTestRedirectEmail.Enabled = (mode == DispatchMode.TestRedirect);
+                UpdateDispatchModeBanner(mode);
             }
-            else
+            finally
             {
-                txtInputFolder.Text = Directory.Exists(defaultInput) ? defaultInput : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Input");
+                _isLoadingSettings = false;
             }
 
-            if (!string.IsNullOrWhiteSpace(state.OutputFolder))
+            txtInputFolder.TextChanged += (s, e) =>
             {
-                txtOutputFolder.Text = state.OutputFolder;
-            }
-            else
+                if (!_isLoadingSettings) SystemStateManager.SaveFolders(txtInputFolder.Text.Trim(), txtOutputFolder.Text.Trim());
+            };
+            txtOutputFolder.TextChanged += (s, e) =>
             {
-                txtOutputFolder.Text = Directory.Exists(defaultOutput) ? defaultOutput : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Output");
-            }
-
-            txtInputFolder.TextChanged += (s, e) => SystemStateManager.SaveFolders(txtInputFolder.Text.Trim(), txtOutputFolder.Text.Trim());
-            txtOutputFolder.TextChanged += (s, e) => SystemStateManager.SaveFolders(txtInputFolder.Text.Trim(), txtOutputFolder.Text.Trim());
+                if (!_isLoadingSettings) SystemStateManager.SaveFolders(txtInputFolder.Text.Trim(), txtOutputFolder.Text.Trim());
+            };
         }
 
         private void UpdateEngineStatusUI(string status, bool isOffline, int workerPid)
@@ -934,9 +1091,61 @@ namespace AutoEmailer
             }
         }
 
-        private void BtnStart_Click(object sender, EventArgs e)
+        private void BtnStart_Click(object? sender, EventArgs e)
         {
-            SystemStateManager.SaveFolders(txtInputFolder.Text.Trim(), txtOutputFolder.Text.Trim());
+            // Guard 1: Block starting if unsaved profile changes exist
+            SyncFormToActiveProfile();
+            if (_hasUnsavedChanges)
+            {
+                MessageBox.Show(
+                    "You have unsaved changes in RPT Profiles.\n\nPlease click 'Save Profiles' before starting the engine so the background worker uses your latest configuration.",
+                    "Unsaved Profile Changes", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                tabControl.SelectedTab = tabControl.TabPages[1];
+                return;
+            }
+
+            // Guard 2: Explicit non-empty Input/Output folders (no local fallback)
+            string inputDir = txtInputFolder.Text.Trim();
+            string outputDir = txtOutputFolder.Text.Trim();
+            if (string.IsNullOrWhiteSpace(inputDir) || !Directory.Exists(inputDir))
+            {
+                MessageBox.Show($"Input Folder '{inputDir}' is empty or does not exist.\n\nPlease configure a valid existing Input Folder before starting.",
+                    "Invalid Input Folder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(outputDir))
+            {
+                MessageBox.Show("Output/Archive Folder is required before starting the engine.",
+                    "Invalid Output Folder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            // Guard 3: Validate Test Redirect email when TEST_REDIRECT mode is selected
+            var dispatchMode = GetSelectedDispatchMode();
+            string testRedirect = txtTestRedirectEmail.Text.Trim();
+            if (dispatchMode == DispatchMode.TestRedirect &&
+                !DispatchPolicy.TryValidateEmailList(testRedirect, out _, out string redirErr))
+            {
+                MessageBox.Show($"TEST REDIRECT mode requires a valid Test Redirect Email:\n\n{redirErr}",
+                    "Invalid Test Redirect Email", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            // Guard 4: Strict profiles.json validation before starting worker
+            try
+            {
+                _profileManager.LoadProfilesStrict();
+            }
+            catch (Exception profEx)
+            {
+                MessageBox.Show($"Cannot start engine — profile configuration is invalid:\n\n{profEx.Message}",
+                    "Profile Validation Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                tabControl.SelectedTab = tabControl.TabPages[1];
+                return;
+            }
+
+            SystemStateManager.SaveFolders(inputDir, outputDir);
+            SystemStateManager.SaveDispatchSettings(dispatchMode, testRedirect);
 
             var licenseRes = LicenseValidator.TryValidate();
             if (!licenseRes.IsValid)
@@ -954,15 +1163,12 @@ namespace AutoEmailer
             // Immediate optimistic feedback
             UpdateEngineStatusUI("STARTING", false, 0);
 
+            // Set START command BEFORE spawning the worker so a freshly launched detached worker
+            // never reads a stale STOP/KILL command on its first tick.
+            SystemStateManager.SetCommand("START");
+
             var state = SystemStateManager.GetState();
-            bool isOffline = true;
-            if (DateTime.TryParse(state.LastHeartbeat, out DateTime hb))
-            {
-                if ((DateTime.Now - hb).TotalSeconds <= 30)
-                {
-                    isOffline = false;
-                }
-            }
+            bool isOffline = !SystemStateManager.IsWorkerOnline(state);
 
             if (isOffline)
             {
@@ -971,7 +1177,7 @@ namespace AutoEmailer
                     var psi = new System.Diagnostics.ProcessStartInfo
                     {
                         FileName = Application.ExecutablePath,
-                        Arguments = $"--service --parent-pid={Environment.ProcessId}",
+                        Arguments = "--service",
                         WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
                         UseShellExecute = true,
                         WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
@@ -983,11 +1189,9 @@ namespace AutoEmailer
                     LogMessage($"[Warning] Failed to start background worker: {ex.Message}");
                 }
             }
-
-            SystemStateManager.SetCommand("START");
         }
 
-        private void BtnStop_Click(object sender, EventArgs e)
+        private void BtnStop_Click(object? sender, EventArgs e)
         {
             UpdateEngineStatusUI("STOPPING", false, 0);
             SystemStateManager.SetCommand("STOP");
@@ -995,8 +1199,9 @@ namespace AutoEmailer
 
         private int _licenseCheckCounter = 0;
         private int _lastLogStreamCount = 0;
+        private string _lastLogStreamDate = "";
 
-        private void StatusTimer_Tick(object sender, EventArgs e)
+        private void StatusTimer_Tick(object? sender, EventArgs e)
         {
             // Periodically check license in GUI (every 6 seconds / 3 ticks)
             _licenseCheckCounter++;
@@ -1015,14 +1220,7 @@ namespace AutoEmailer
             }
 
             var state = SystemStateManager.GetState();
-            bool isOffline = true;
-            if (DateTime.TryParse(state.LastHeartbeat, out DateTime hb))
-            {
-                if ((DateTime.Now - hb).TotalSeconds <= 30)
-                {
-                    isOffline = false;
-                }
-            }
+            bool isOffline = !SystemStateManager.IsWorkerOnline(state);
 
             UpdateEngineStatusUI(state.CurrentStatus, isOffline, state.WorkerPid);
 
@@ -1035,6 +1233,11 @@ namespace AutoEmailer
             try
             {
                 string dateStr = DateTime.Now.ToString("yyyy-MM-dd");
+                if (!string.Equals(_lastLogStreamDate, dateStr, StringComparison.Ordinal))
+                {
+                    _lastLogStreamDate = dateStr;
+                    _lastLogStreamCount = 0;
+                }
                 string logFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs", $"log_{dateStr}.json");
                 if (!File.Exists(logFile)) return;
 
@@ -1081,12 +1284,14 @@ namespace AutoEmailer
                     string docTag = string.IsNullOrWhiteSpace(entry.DocumentNumber) ? "" : $"[{entry.DocumentNumber}] ";
                     string line = $"[{entry.Timestamp}] [{levelTag}] {stageTag}{docTag}{entry.Message}";
 
-                    rtbLogs.SelectionStart = rtbLogs.TextLength;
+                    // Prepend at index 0 so the most recent log entry is always at the top
+                    rtbLogs.SelectionStart = 0;
                     rtbLogs.SelectionLength = 0;
                     rtbLogs.SelectionColor = entryColor;
-                    rtbLogs.AppendText(line + Environment.NewLine);
+                    rtbLogs.SelectedText = line + Environment.NewLine;
                     rtbLogs.SelectionColor = rtbLogs.ForeColor;
                 }
+                rtbLogs.SelectionStart = 0;
                 rtbLogs.ScrollToCaret();
             }
             catch
@@ -1133,7 +1338,7 @@ namespace AutoEmailer
             }
         }
 
-        private void BtnUploadLicense_Click(object sender, EventArgs e)
+        private void BtnUploadLicense_Click(object? sender, EventArgs e)
         {
             using (var ofd = new OpenFileDialog 
             { 
@@ -1214,20 +1419,22 @@ namespace AutoEmailer
 
                 if (res == DialogResult.Yes)
                 {
-                    if (_profilesBinding.Any(p => string.IsNullOrWhiteSpace(p.Id)))
+                    var errors = DispatchPolicy.ValidateAllProfiles(_profilesBinding.ToList());
+                    if (errors.Count > 0)
                     {
-                        MessageBox.Show("Cannot save: Profile ID cannot be empty.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        MessageBox.Show(
+                            "Cannot save profiles — please fix validation errors first:\n\n• " + string.Join("\n• ", errors.Take(10)),
+                            "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         e.Cancel = true;
                         return;
                     }
-                    var dup = _profilesBinding.GroupBy(p => p.Id.Trim(), StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
-                    if (dup != null)
+                    var profileList = _profilesBinding.ToList();
+                    _profileManager.SaveProfiles(profileList);
+                    try
                     {
-                        MessageBox.Show($"Cannot save: Duplicate Profile ID '{dup.Key}' detected.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        e.Cancel = true;
-                        return;
+                        DispatchPolicy.EnsureProfileArchiveFolders(txtOutputFolder.Text.Trim(), profileList);
                     }
-                    _profileManager.SaveProfiles(_profilesBinding.ToList());
+                    catch { }
                     _hasUnsavedChanges = false;
                 }
                 else if (res == DialogResult.Cancel)
@@ -1237,8 +1444,8 @@ namespace AutoEmailer
                 }
             }
 
-            // Always terminate background worker when the GUI closes
-            KillBackgroundWorkers();
+            // Keep the background worker running when the GUI closes.
+            // The engine is only stopped when the user explicitly opens the app and clicks "Stop Engine".
         }
 
         private static void KillBackgroundWorkers()
@@ -1253,7 +1460,12 @@ namespace AutoEmailer
             {
                 int currentPid = Environment.ProcessId;
                 string currentProcessName = Process.GetCurrentProcess().ProcessName;
-                foreach (var proc in Process.GetProcessesByName(currentProcessName))
+                if (string.Equals(currentProcessName, "dotnet", StringComparison.OrdinalIgnoreCase))
+                {
+                    return; // Do not kill CLI host when running via dotnet run
+                }
+
+                foreach (var proc in Process.GetProcessesByName("HIPODocs"))
                 {
                     try
                     {
@@ -1279,7 +1491,10 @@ namespace AutoEmailer
                 this.Invoke(new Action<string>(LogMessage), msg);
                 return;
             }
-            rtbLogs.AppendText(msg + Environment.NewLine);
+            rtbLogs.SelectionStart = 0;
+            rtbLogs.SelectionLength = 0;
+            rtbLogs.SelectedText = msg + Environment.NewLine;
+            rtbLogs.SelectionStart = 0;
             rtbLogs.ScrollToCaret();
         }
     }

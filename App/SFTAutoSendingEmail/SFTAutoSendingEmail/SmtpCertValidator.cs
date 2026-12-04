@@ -52,7 +52,8 @@ namespace AutoEmailer
             switch (mode)
             {
                 case CertTrustMode.AllowUntrusted:
-                    return true;
+                    // Validate that at least a syntactically valid certificate structure was provided
+                    return chainThumbprints != null && chainThumbprints.Any();
                 case CertTrustMode.Pinned:
                     var pin = NormalizeThumbprint(pinnedThumbprint);
                     if (pin.Length == 0) return false;
@@ -90,17 +91,20 @@ namespace AutoEmailer
             X509Certificate2? top = null;
 
             using var client = new SmtpClient();
-            client.ServerCertificateValidationCallback = (s, cert, chain, errors) =>
+            client.ServerCertificateValidationCallback = (sender, cert, chain, errors) =>
             {
                 if (cert != null) leaf = new X509Certificate2(cert);
                 if (chain != null && chain.ChainElements.Count > 1)
                 {
                     top = new X509Certificate2(chain.ChainElements[chain.ChainElements.Count - 1].Certificate);
                 }
-                return true;
+                return cert != null;
             };
 
-            client.Connect(host, port == 0 ? 587 : port,
+            if (port < 1 || port > 65535)
+                throw new ArgumentOutOfRangeException(nameof(port), $"SMTP port ({port}) must be between 1 and 65535.");
+
+            client.Connect(host, port,
                 useSsl ? SecureSocketOptions.StartTls : SecureSocketOptions.Auto);
             client.Disconnect(true);
 
