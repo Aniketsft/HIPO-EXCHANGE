@@ -90,7 +90,10 @@ namespace AutoEmailer
             X509Certificate2? leaf = null;
             X509Certificate2? top = null;
 
-            using var client = new SmtpClient();
+            using var client = new SmtpClient
+            {
+                SslProtocols = MailKitSmtpTransport.AllowedTlsProtocols
+            };
             client.ServerCertificateValidationCallback = (sender, cert, chain, errors) =>
             {
                 if (cert != null) leaf = new X509Certificate2(cert);
@@ -104,8 +107,11 @@ namespace AutoEmailer
             if (port < 1 || port > 65535)
                 throw new ArgumentOutOfRangeException(nameof(port), $"SMTP port ({port}) must be between 1 and 65535.");
 
-            client.Connect(host, port,
-                useSsl ? SecureSocketOptions.StartTls : SecureSocketOptions.Auto);
+            var socketOption = useSsl
+                ? (port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls)
+                : SecureSocketOptions.Auto;
+
+            client.Connect(host, port, socketOption);
             client.Disconnect(true);
 
             var chosen = top ?? leaf ?? throw new InvalidOperationException("The server did not present a certificate.");

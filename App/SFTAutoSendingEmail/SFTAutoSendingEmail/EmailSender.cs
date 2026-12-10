@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Authentication;
 using System.Threading.Tasks;
 using MailKit.Net.Smtp;
 using MailKit.Security;
@@ -11,6 +12,7 @@ namespace AutoEmailer
 {
     public class SmtpConfig
     {
+        public EmailTransportMode TransportMode { get; set; } = EmailTransportMode.SmtpBasic;
         public string Host { get; set; } = "";
         public int Port { get; set; } = 587;
         public string Username { get; set; } = "";
@@ -20,6 +22,34 @@ namespace AutoEmailer
         public string PinnedThumbprint { get; set; } = "";
         public string FromAddress { get; set; } = "";
         public string FromName { get; set; } = "";
+
+        // Microsoft Entra ID / OAuth 2.0 (used by SmtpOAuth2 and MicrosoftGraph)
+        public string OAuthTenantId { get; set; } = "";
+        public string OAuthClientId { get; set; } = "";
+        public string OAuthClientSecret { get; set; } = "";
+
+        // Microsoft Graph API options (used by MicrosoftGraph)
+        public string GraphSenderUser { get; set; } = "";
+        public bool GraphSaveToSentItems { get; set; } = true;
+
+        public SmtpConfig Clone() => new()
+        {
+            TransportMode = TransportMode,
+            Host = Host,
+            Port = Port,
+            Username = Username,
+            Password = Password,
+            UseSsl = UseSsl,
+            CertTrustMode = CertTrustMode,
+            PinnedThumbprint = PinnedThumbprint,
+            FromAddress = FromAddress,
+            FromName = FromName,
+            OAuthTenantId = OAuthTenantId,
+            OAuthClientId = OAuthClientId,
+            OAuthClientSecret = OAuthClientSecret,
+            GraphSenderUser = GraphSenderUser,
+            GraphSaveToSentItems = GraphSaveToSentItems
+        };
     }
 
     public interface ISmtpTransport
@@ -30,12 +60,42 @@ namespace AutoEmailer
     public sealed class MailKitSmtpTransport : ISmtpTransport
     {
         private const int SmtpTimeoutMs = 30_000;
+        public const SslProtocols AllowedTlsProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+
+        private readonly IOAuthTokenProvider _tokenProvider;
+
+        public MailKitSmtpTransport(IOAuthTokenProvider? tokenProvider = null)
+        {
+            _tokenProvider = tokenProvider ?? new MsalOAuthTokenProvider();
+        }
+
+        public static SecureSocketOptions ResolveSecureSocketOptions(SmtpConfig config)
+        {
+            if (config == null) throw new ArgumentNullException(nameof(config));
+
+            if (config.TransportMode == EmailTransportMode.SmtpOAuth2)
+            {
+                return config.Port == 465
+                    ? SecureSocketOptions.SslOnConnect
+                    : SecureSocketOptions.StartTls;
+            }
+
+            if (config.UseSsl)
+            {
+                return config.Port == 465
+                    ? SecureSocketOptions.SslOnConnect
+                    : SecureSocketOptions.StartTls;
+            }
+
+            return SecureSocketOptions.Auto;
+        }
 
         public async Task<string> SendAsync(SmtpConfig config, MimeMessage message)
         {
             using var client = new SmtpClient
             {
                 Timeout = SmtpTimeoutMs,
+                SslProtocols = AllowedTlsProtocols,
                 ServerCertificateValidationCallback = SmtpCertValidator.Create(config)
             };
 
@@ -46,11 +106,22 @@ namespace AutoEmailer
             catch { }
 
             await client.ConnectAsync(
-                config.Host,
+                config.Host.Trim(),
                 config.Port,
-                config.UseSsl ? SecureSocketOptions.StartTls : SecureSocketOptions.Auto);
+                ResolveSecureSocketOptions(config));
 
-            if (!string.IsNullOrEmpty(config.Username) && !string.IsNullOrEmpty(config.Password))
+            if (config.TransportMode == EmailTransportMode.SmtpOAuth2)
+            {
+                string accessToken = await _tokenProvider.AcquireTokenAsync(
+                    config.OAuthTenantId,
+                    config.OAuthClientId,
+                    config.OAuthClientSecret,
+                    OAuthScopes.Smtp);
+
+                var oauth2 = new SaslMechanismOAuth2(config.Username.Trim(), accessToken);
+                await client.AuthenticateAsync(oauth2);
+            }
+            else if (!string.IsNullOrEmpty(config.Username) && !string.IsNullOrEmpty(config.Password))
             {
                 await client.AuthenticateAsync(config.Username, config.Password);
             }
@@ -65,6 +136,41 @@ namespace AutoEmailer
         }
     }
 
+    /// <summary>
+    /// Routes each dispatch to either MailKitSmtpTransport (SmtpBasic / SmtpOAuth2) or
+    /// MicrosoftGraphTransport (MicrosoftGraph) based on the profile's TransportMode.
+    /// </summary>
+    public sealed class RoutingEmailTransport : ISmtpTransport
+    {
+        private readonly ISmtpTransport _smtpTransport;
+        private readonly ISmtpTransport _graphTransport;
+
+        public RoutingEmailTransport()
+            : this(new MsalOAuthTokenProvider())
+        {
+        }
+
+        public RoutingEmailTransport(IOAuthTokenProvider sharedTokenProvider)
+            : this(new MailKitSmtpTransport(sharedTokenProvider), new MicrosoftGraphTransport(sharedTokenProvider))
+        {
+        }
+
+        public RoutingEmailTransport(ISmtpTransport smtpTransport, ISmtpTransport graphTransport)
+        {
+            _smtpTransport = smtpTransport ?? throw new ArgumentNullException(nameof(smtpTransport));
+            _graphTransport = graphTransport ?? throw new ArgumentNullException(nameof(graphTransport));
+        }
+
+        public Task<string> SendAsync(SmtpConfig config, MimeMessage message)
+        {
+            if (config == null) throw new ArgumentNullException(nameof(config));
+
+            return config.TransportMode == EmailTransportMode.MicrosoftGraph
+                ? _graphTransport.SendAsync(config, message)
+                : _smtpTransport.SendAsync(config, message);
+        }
+    }
+
     public class EmailSender
     {
         private readonly List<RptProfile> _profiles;
@@ -73,7 +179,7 @@ namespace AutoEmailer
         public EmailSender(List<RptProfile> profiles, ISmtpTransport? transport = null)
         {
             _profiles = profiles ?? new List<RptProfile>();
-            _transport = transport ?? new MailKitSmtpTransport();
+            _transport = transport ?? new RoutingEmailTransport();
         }
 
         /// <summary>

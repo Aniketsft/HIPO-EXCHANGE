@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Net.Sockets;
+using System.Threading.Tasks;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
@@ -294,22 +296,63 @@ namespace AutoEmailer
             }
             else
             {
-                if (string.IsNullOrWhiteSpace(profile.SmtpConfig.Host))
-                    errors.Add($"Profile '{label}': SMTP Host is required.");
+                var cfg = profile.SmtpConfig;
 
-                if (profile.SmtpConfig.Port < 1 || profile.SmtpConfig.Port > 65535)
-                    errors.Add($"Profile '{label}': SMTP Port ({profile.SmtpConfig.Port}) must be between 1 and 65535.");
-
-                if (!TryValidateSingleEmail(profile.SmtpConfig.FromAddress, out _, out string fromErr))
+                if (!TryValidateSingleEmail(cfg.FromAddress, out _, out string fromErr))
                     errors.Add($"Profile '{label}': Invalid FromAddress — {fromErr}");
 
-                if (string.IsNullOrWhiteSpace(profile.SmtpConfig.FromName))
+                if (string.IsNullOrWhiteSpace(cfg.FromName))
                     errors.Add($"Profile '{label}': FromName is required.");
 
-                if (profile.SmtpConfig.CertTrustMode == CertTrustMode.Pinned &&
-                    string.IsNullOrWhiteSpace(SmtpCertValidator.NormalizeThumbprint(profile.SmtpConfig.PinnedThumbprint)))
+                switch (cfg.TransportMode)
                 {
-                    errors.Add($"Profile '{label}': Pinned certificate trust mode requires a non-empty SHA-256 thumbprint.");
+                    case EmailTransportMode.MicrosoftGraph:
+                        if (string.IsNullOrWhiteSpace(cfg.OAuthTenantId))
+                            errors.Add($"Profile '{label}': OAuth Tenant ID is required for Microsoft Graph API.");
+                        if (string.IsNullOrWhiteSpace(cfg.OAuthClientId))
+                            errors.Add($"Profile '{label}': OAuth Client ID is required for Microsoft Graph API.");
+                        if (string.IsNullOrWhiteSpace(cfg.OAuthClientSecret))
+                            errors.Add($"Profile '{label}': OAuth Client Secret is required for Microsoft Graph API.");
+                        if (!string.IsNullOrWhiteSpace(cfg.GraphSenderUser) &&
+                            !TryValidateSingleEmail(cfg.GraphSenderUser, out _, out string graphSenderErr))
+                        {
+                            errors.Add($"Profile '{label}': Invalid GraphSenderUser — {graphSenderErr}");
+                        }
+                        break;
+
+                    case EmailTransportMode.SmtpOAuth2:
+                        if (string.IsNullOrWhiteSpace(cfg.Host))
+                            errors.Add($"Profile '{label}': SMTP Host is required for SMTP AUTH with OAuth 2.0.");
+                        if (cfg.Port < 1 || cfg.Port > 65535)
+                            errors.Add($"Profile '{label}': SMTP Port ({cfg.Port}) must be between 1 and 65535.");
+                        if (!cfg.UseSsl)
+                            errors.Add($"Profile '{label}': UseSsl (STARTTLS) must be enabled for SMTP AUTH with OAuth 2.0.");
+                        if (string.IsNullOrWhiteSpace(cfg.Username))
+                            errors.Add($"Profile '{label}': SMTP Username (service mailbox UPN) is required for SMTP AUTH with OAuth 2.0.");
+                        if (string.IsNullOrWhiteSpace(cfg.OAuthTenantId))
+                            errors.Add($"Profile '{label}': OAuth Tenant ID is required for SMTP AUTH with OAuth 2.0.");
+                        if (string.IsNullOrWhiteSpace(cfg.OAuthClientId))
+                            errors.Add($"Profile '{label}': OAuth Client ID is required for SMTP AUTH with OAuth 2.0.");
+                        if (string.IsNullOrWhiteSpace(cfg.OAuthClientSecret))
+                            errors.Add($"Profile '{label}': OAuth Client Secret is required for SMTP AUTH with OAuth 2.0.");
+                        if (cfg.CertTrustMode == CertTrustMode.Pinned &&
+                            string.IsNullOrWhiteSpace(SmtpCertValidator.NormalizeThumbprint(cfg.PinnedThumbprint)))
+                        {
+                            errors.Add($"Profile '{label}': Pinned certificate trust mode requires a non-empty SHA-256 thumbprint.");
+                        }
+                        break;
+
+                    default: // EmailTransportMode.SmtpBasic
+                        if (string.IsNullOrWhiteSpace(cfg.Host))
+                            errors.Add($"Profile '{label}': SMTP Host is required.");
+                        if (cfg.Port < 1 || cfg.Port > 65535)
+                            errors.Add($"Profile '{label}': SMTP Port ({cfg.Port}) must be between 1 and 65535.");
+                        if (cfg.CertTrustMode == CertTrustMode.Pinned &&
+                            string.IsNullOrWhiteSpace(SmtpCertValidator.NormalizeThumbprint(cfg.PinnedThumbprint)))
+                        {
+                            errors.Add($"Profile '{label}': Pinned certificate trust mode requires a non-empty SHA-256 thumbprint.");
+                        }
+                        break;
                 }
             }
 
@@ -439,6 +482,39 @@ namespace AutoEmailer
                         $"Permanent SMTP error during {currentStage} (Code {code}): {cmdEx.Message}");
                 }
 
+                case OAuthTokenException oauthEx:
+                    return new FailureClassification(
+                        oauthEx.IsTransient ? FailureDisposition.Transient : FailureDisposition.Permanent,
+                        oauthEx.ErrorCode,
+                        "OAUTH_AUTH",
+                        true,
+                        oauthEx.Message);
+
+                case GraphApiException graphEx:
+                {
+                    int code = (int)graphEx.StatusCode;
+                    if (code is 401 or 403)
+                    {
+                        return new FailureClassification(FailureDisposition.Permanent, $"GRAPH-{code}", "GRAPH_AUTH", true,
+                            graphEx.Message);
+                    }
+                    if (code == 429 || code >= 500)
+                    {
+                        return new FailureClassification(FailureDisposition.Transient, $"GRAPH-{code}", "DISPATCH", true,
+                            graphEx.Message);
+                    }
+                    return new FailureClassification(FailureDisposition.Permanent, $"GRAPH-{code}", "DISPATCH", false,
+                        graphEx.Message);
+                }
+
+                case HttpRequestException httpEx:
+                    return new FailureClassification(FailureDisposition.Transient, "GRAPH-NETWORK-ERROR", currentStage, true,
+                        $"HTTP network error during {currentStage}: {httpEx.Message}");
+
+                case TaskCanceledException cancelEx:
+                    return new FailureClassification(FailureDisposition.Transient, "GRAPH-TIMEOUT", currentStage, true,
+                        $"HTTP request timed out during {currentStage}: {cancelEx.Message}");
+
                 case AuthenticationException authEx:
                     return new FailureClassification(FailureDisposition.Permanent, "AUTH-FAILED", "SMTP_AUTH", true,
                         $"SMTP authentication failed: {authEx.Message}");
@@ -465,8 +541,14 @@ namespace AutoEmailer
             }
         }
 
-        public static string GetHostKey(SmtpConfig config) =>
-            $"{config.Host?.Trim().ToLowerInvariant()}:{config.Port}";
+        public static string GetHostKey(SmtpConfig config)
+        {
+            if (config.TransportMode == EmailTransportMode.MicrosoftGraph)
+            {
+                return $"graph:{config.OAuthTenantId?.Trim().ToLowerInvariant()}";
+            }
+            return $"{config.Host?.Trim().ToLowerInvariant()}:{config.Port}";
+        }
 
         public static string SanitizeFileName(string rawName)
         {

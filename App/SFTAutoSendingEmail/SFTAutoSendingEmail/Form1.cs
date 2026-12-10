@@ -36,6 +36,8 @@ namespace AutoEmailer
         private bool _hasUnsavedChanges;
         
         private MaterialTextBox txtProfileId = null!;
+        private MaterialComboBox cmbTransportMode = null!;
+        private Label lblTransportHint = null!;
         private MaterialTextBox txtCC = null!;
         private MaterialTextBox txtBCC = null!;
         private MaterialTextBox txtHost = null!;
@@ -46,7 +48,12 @@ namespace AutoEmailer
         private MaterialComboBox cmbCertMode = null!;
         private MaterialTextBox txtThumbprint = null!;
         private MaterialButton btnFetchCert = null!;
+        private MaterialTextBox txtTenantId = null!;
+        private MaterialTextBox txtClientId = null!;
+        private MaterialTextBox txtClientSecret = null!;
+        private MaterialTextBox txtGraphSenderUser = null!;
         private MaterialCheckbox chkEnableEncryption = null!;
+        private readonly MsalOAuthTokenProvider _oauthTokenProvider = new();
         private MaterialTextBox txtSubject = null!;
         private SplitContainer splitProfiles = null!;
         private Panel pnlProfileDetails = null!;
@@ -343,6 +350,20 @@ namespace AutoEmailer
             detailsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
             txtProfileId = Stretch(new MaterialTextBox { Hint = "Profile ID" });
+            cmbTransportMode = Stretch(new MaterialComboBox { Hint = "Email Delivery / Auth Mode" });
+            cmbTransportMode.Items.AddRange(new object[]
+            {
+                "SMTP (Basic / Anonymous Relay)",
+                "SMTP AUTH with OAuth 2.0 (Microsoft 365)",
+                "Microsoft Graph API (OAuth 2.0 - Recommended)"
+            });
+            cmbTransportMode.SelectedIndex = 0;
+            cmbTransportMode.SelectedIndexChanged += (s, e) => OnTransportModeChanged();
+
+            lblTransportHint = NewLabel("");
+            lblTransportHint.ForeColor = Color.DimGray;
+            lblTransportHint.Font = new Font("Segoe UI", 9F, FontStyle.Italic);
+
             txtSubject = Stretch(new MaterialTextBox { Hint = "Email Subject  (e.g. {ProfileId} - {Date})", MaxLength = 500 });
             txtSubject.MaxLength = 500;
             txtFromName = Stretch(new MaterialTextBox { Hint = "From Name" });
@@ -351,15 +372,21 @@ namespace AutoEmailer
             txtPort = Stretch(new MaterialTextBox { Hint = "SMTP Port" });
             txtUsername = Stretch(new MaterialTextBox { Hint = "SMTP Username" });
             txtPassword = Stretch(new MaterialTextBox { Hint = "SMTP Password", Password = true });
-            chkUseSsl = new MaterialSwitch { Text = "Use SSL", AutoSize = true, Anchor = AnchorStyles.Left };
+            chkUseSsl = new MaterialSwitch { Text = "Use SSL (STARTTLS)", AutoSize = true, Anchor = AnchorStyles.Left };
             chkEnableEncryption = new MaterialCheckbox { Text = "Enable PDF Encryption", AutoSize = true, Anchor = AnchorStyles.Left };
 
             cmbCertMode = Stretch(new MaterialComboBox { Hint = "Certificate Trust" });
             cmbCertMode.Items.AddRange(new object[] { "System (Windows store)", "Pinned thumbprint", "Allow untrusted (insecure)" });
             cmbCertMode.SelectedIndex = 0;
+            cmbCertMode.SelectedIndexChanged += (s, e) => UpdateTransportFieldStates();
             btnFetchCert = new MaterialButton { Text = "Fetch & Trust", AutoSize = true, Anchor = AnchorStyles.Left };
             btnFetchCert.Click += BtnFetchCert_Click;
             txtThumbprint = Stretch(new MaterialTextBox { Hint = "Pinned SHA-256 thumbprint" });
+
+            txtTenantId = Stretch(new MaterialTextBox { Hint = "Microsoft Entra Tenant ID (Directory ID)" });
+            txtClientId = Stretch(new MaterialTextBox { Hint = "Microsoft Entra Client ID (Application ID)" });
+            txtClientSecret = Stretch(new MaterialTextBox { Hint = "Microsoft Entra Client Secret", Password = true });
+            txtGraphSenderUser = Stretch(new MaterialTextBox { Hint = "Graph Sender Mailbox (optional — defaults to From Address)" });
 
             txtCC = Stretch(new MaterialTextBox { Hint = "CC Emails (; separated)" });
             txtBCC = Stretch(new MaterialTextBox { Hint = "BCC Emails (; separated)" });
@@ -377,6 +404,9 @@ namespace AutoEmailer
             // Section 1: Server & System Configuration
             // Row: ID
             r = AddRow(detailsGrid); Place(detailsGrid, txtProfileId, 0, r, 2);
+            // Row: Transport Mode Selector + live hint
+            r = AddRow(detailsGrid); Place(detailsGrid, cmbTransportMode, 0, r, 2);
+            r = AddRow(detailsGrid); Place(detailsGrid, lblTransportHint, 0, r, 2);
             // Row: Server
             r = AddRow(detailsGrid); Place(detailsGrid, txtHost, 0, r); Place(detailsGrid, txtPort, 1, r);
             // Row: Auth
@@ -392,6 +422,10 @@ namespace AutoEmailer
             certCell.Controls.Add(cmbCertMode, 0, 0);
             certCell.Controls.Add(btnFetchCert, 1, 0);
             r = AddRow(detailsGrid); Place(detailsGrid, certCell, 0, r); Place(detailsGrid, txtThumbprint, 1, r);
+
+            // Row: Entra ID OAuth 2.0 / Microsoft Graph settings
+            r = AddRow(detailsGrid); Place(detailsGrid, txtTenantId, 0, r); Place(detailsGrid, txtClientId, 1, r);
+            r = AddRow(detailsGrid); Place(detailsGrid, txtClientSecret, 0, r); Place(detailsGrid, txtGraphSenderUser, 1, r);
 
             // Section 2: Email Sender & Recipients
             // Row: Sender
@@ -449,7 +483,7 @@ namespace AutoEmailer
             r = AddRow(profRoot, SizeType.Percent, 100);
             Place(profRoot, splitProfiles, 0, r);
 
-            btnTestConnection = new MaterialButton { Text = "Test SMTP Connection", AutoSize = true };
+            btnTestConnection = new MaterialButton { Text = "Test Email Connection", AutoSize = true };
             btnTestConnection.Click += BtnTestConnection_Click;
             btnSaveProfiles = new MaterialButton { Text = "Save Profiles", AutoSize = true };
             btnSaveProfiles.Click += BtnSaveProfiles_Click;
@@ -460,6 +494,7 @@ namespace AutoEmailer
 
             tabProfiles.Controls.Add(profRoot);
             WireUpDirtyTracking();
+            UpdateTransportFieldStates();
 
             // ================= TAB 3: LOG DASHBOARD =================
             var tabLogDashboard = new TabPage("Log Dashboard") { BackColor = Color.White };
@@ -686,6 +721,7 @@ namespace AutoEmailer
                 _activeProfile = p;
 
                 txtProfileId.Text = p.Id;
+                cmbTransportMode.SelectedIndex = Math.Clamp((int)p.SmtpConfig.TransportMode, 0, cmbTransportMode.Items.Count - 1);
                 txtSubject.Text = p.SubjectTemplate ?? "";
                 txtCC.Text = p.CC;
                 txtBCC.Text = p.BCC;
@@ -696,12 +732,17 @@ namespace AutoEmailer
                 chkUseSsl.Checked = p.SmtpConfig.UseSsl;
                 cmbCertMode.SelectedIndex = (int)p.SmtpConfig.CertTrustMode;
                 txtThumbprint.Text = p.SmtpConfig.PinnedThumbprint ?? "";
+                txtTenantId.Text = p.SmtpConfig.OAuthTenantId ?? "";
+                txtClientId.Text = p.SmtpConfig.OAuthClientId ?? "";
+                txtClientSecret.Text = p.SmtpConfig.OAuthClientSecret ?? "";
+                txtGraphSenderUser.Text = p.SmtpConfig.GraphSenderUser ?? "";
                 chkEnableEncryption.Checked = p.EnableEncryption;
                 txtFromName.Text = p.SmtpConfig.FromName;
                 txtFromAddress.Text = p.SmtpConfig.FromAddress;
                 txtStaticAttachment.Text = p.StaticAttachmentPath;
                 rtbHtmlTemplate.Text = p.HtmlTemplate;
 
+                UpdateTransportFieldStates();
                 _isPopulatingForm = false;
             }
         }
@@ -782,18 +823,85 @@ namespace AutoEmailer
             _activeProfile.SubjectTemplate = txtSubject.Text;
             _activeProfile.CC = txtCC.Text;
             _activeProfile.BCC = txtBCC.Text;
-            _activeProfile.SmtpConfig.Host = txtHost.Text;
+            _activeProfile.SmtpConfig.TransportMode = GetSelectedTransportMode();
+            _activeProfile.SmtpConfig.Host = txtHost.Text.Trim();
             if (int.TryParse(txtPort.Text, out int port)) _activeProfile.SmtpConfig.Port = port;
-            _activeProfile.SmtpConfig.Username = txtUsername.Text;
+            _activeProfile.SmtpConfig.Username = txtUsername.Text.Trim();
             _activeProfile.SmtpConfig.Password = txtPassword.Text;
-            _activeProfile.SmtpConfig.UseSsl = chkUseSsl.Checked;
+            _activeProfile.SmtpConfig.UseSsl = _activeProfile.SmtpConfig.TransportMode == EmailTransportMode.SmtpOAuth2
+                ? true
+                : chkUseSsl.Checked;
             _activeProfile.SmtpConfig.CertTrustMode = (CertTrustMode)Math.Max(0, cmbCertMode.SelectedIndex);
             _activeProfile.SmtpConfig.PinnedThumbprint = txtThumbprint.Text;
+            _activeProfile.SmtpConfig.OAuthTenantId = txtTenantId.Text.Trim();
+            _activeProfile.SmtpConfig.OAuthClientId = txtClientId.Text.Trim();
+            _activeProfile.SmtpConfig.OAuthClientSecret = txtClientSecret.Text;
+            _activeProfile.SmtpConfig.GraphSenderUser = txtGraphSenderUser.Text.Trim();
             _activeProfile.EnableEncryption = chkEnableEncryption.Checked;
             _activeProfile.SmtpConfig.FromName = txtFromName.Text;
             _activeProfile.SmtpConfig.FromAddress = txtFromAddress.Text;
             _activeProfile.StaticAttachmentPath = txtStaticAttachment.Text;
             _activeProfile.HtmlTemplate = rtbHtmlTemplate.Text;
+        }
+
+        private EmailTransportMode GetSelectedTransportMode()
+        {
+            if (cmbTransportMode == null) return EmailTransportMode.SmtpBasic;
+            return cmbTransportMode.SelectedIndex switch
+            {
+                1 => EmailTransportMode.SmtpOAuth2,
+                2 => EmailTransportMode.MicrosoftGraph,
+                _ => EmailTransportMode.SmtpBasic
+            };
+        }
+
+        private void OnTransportModeChanged()
+        {
+            if (!_isPopulatingForm && GetSelectedTransportMode() == EmailTransportMode.SmtpOAuth2)
+            {
+                if (string.IsNullOrWhiteSpace(txtHost.Text))
+                    txtHost.Text = "smtp.office365.com";
+                if (string.IsNullOrWhiteSpace(txtPort.Text) || txtPort.Text.Trim() == "25")
+                    txtPort.Text = "587";
+                chkUseSsl.Checked = true;
+            }
+
+            UpdateTransportFieldStates();
+        }
+
+        /// <summary>
+        /// Keeps all profile fields visible in a stable layout and greys out (Enabled = false)
+        /// controls that are irrelevant to the currently selected delivery mode without clearing values.
+        /// </summary>
+        private void UpdateTransportFieldStates()
+        {
+            if (cmbTransportMode == null || txtHost == null || txtTenantId == null) return;
+
+            var mode = GetSelectedTransportMode();
+            var certMode = (CertTrustMode)Math.Max(0, cmbCertMode.SelectedIndex);
+            var availability = TransportFieldAvailability.ForMode(mode, certMode);
+
+            txtHost.Enabled = availability.HostEnabled;
+            txtPort.Enabled = availability.PortEnabled;
+            txtUsername.Enabled = availability.UsernameEnabled;
+            txtPassword.Enabled = availability.PasswordEnabled;
+
+            if (availability.ForceUseSslChecked && !chkUseSsl.Checked)
+            {
+                chkUseSsl.Checked = true;
+            }
+            chkUseSsl.Enabled = availability.UseSslEnabled;
+
+            cmbCertMode.Enabled = availability.CertTrustModeEnabled;
+            btnFetchCert.Enabled = availability.FetchCertEnabled;
+            txtThumbprint.Enabled = availability.PinnedThumbprintEnabled;
+
+            txtTenantId.Enabled = availability.OAuthTenantIdEnabled;
+            txtClientId.Enabled = availability.OAuthClientIdEnabled;
+            txtClientSecret.Enabled = availability.OAuthClientSecretEnabled;
+            txtGraphSenderUser.Enabled = availability.GraphSenderUserEnabled;
+
+            lblTransportHint.Text = availability.HintText;
         }
 
         private string GenerateUniqueProfileId(string baseName)
@@ -811,6 +919,12 @@ namespace AutoEmailer
 
         private static RptProfile CloneProfile(RptProfile source, string newId)
         {
+            var smtpCopy = source.SmtpConfig.Clone();
+            // Clear sender identity on duplicate so another company's sender is never silently inherited
+            smtpCopy.FromName = "";
+            smtpCopy.FromAddress = "";
+            smtpCopy.GraphSenderUser = "";
+
             return new RptProfile
             {
                 Id = newId,
@@ -820,19 +934,7 @@ namespace AutoEmailer
                 BCC = source.BCC,
                 StaticAttachmentPath = source.StaticAttachmentPath,
                 EnableEncryption = source.EnableEncryption,
-                SmtpConfig = new SmtpConfig
-                {
-                    Host = source.SmtpConfig.Host,
-                    Port = source.SmtpConfig.Port,
-                    Username = source.SmtpConfig.Username,
-                    Password = source.SmtpConfig.Password,
-                    UseSsl = source.SmtpConfig.UseSsl,
-                    CertTrustMode = source.SmtpConfig.CertTrustMode,
-                    PinnedThumbprint = source.SmtpConfig.PinnedThumbprint,
-                    // Clear sender identity on duplicate so another company's sender is never silently inherited
-                    FromName = "",
-                    FromAddress = ""
-                }
+                SmtpConfig = smtpCopy
             };
         }
 
@@ -875,10 +977,66 @@ namespace AutoEmailer
             }
         }
 
-        private void BtnTestConnection_Click(object? sender, EventArgs e)
+        private async void BtnTestConnection_Click(object? sender, EventArgs e)
         {
+            btnTestConnection.Enabled = false;
             try
             {
+                var mode = GetSelectedTransportMode();
+
+                if (mode == EmailTransportMode.MicrosoftGraph)
+                {
+                    string tenantId = txtTenantId.Text.Trim();
+                    string clientId = txtClientId.Text.Trim();
+                    string clientSecret = txtClientSecret.Text;
+                    string senderMailbox = !string.IsNullOrWhiteSpace(txtGraphSenderUser.Text)
+                        ? txtGraphSenderUser.Text.Trim()
+                        : txtFromAddress.Text.Trim();
+
+                    if (string.IsNullOrWhiteSpace(tenantId) ||
+                        string.IsNullOrWhiteSpace(clientId) ||
+                        string.IsNullOrWhiteSpace(clientSecret))
+                    {
+                        MessageBox.Show("Please enter Tenant ID, Client ID, and Client Secret for Microsoft Graph API.",
+                            "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    if (!DispatchPolicy.TryValidateSingleEmail(senderMailbox, out _, out string senderErr))
+                    {
+                        MessageBox.Show($"Please enter a valid From Address or Graph Sender Mailbox:\n\n{senderErr}",
+                            "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    string token = await _oauthTokenProvider.AcquireTokenAsync(tenantId, clientId, clientSecret, OAuthScopes.Graph);
+                    var claims = OAuthJwtInspector.InspectPayload(token);
+                    bool hasMailSend = claims?.Roles.Any(r => string.Equals(r, "Mail.Send", StringComparison.OrdinalIgnoreCase)) == true;
+                    string rolesList = claims != null && claims.Roles.Count > 0 ? string.Join(", ", claims.Roles) : "(none)";
+
+                    if (hasMailSend)
+                    {
+                        MessageBox.Show(
+                            $"Microsoft Graph OAuth 2.0 connection was SUCCESSFUL!\n\n" +
+                            $"Tenant ID: {claims?.TenantId ?? tenantId}\n" +
+                            $"Audience: {claims?.Audience ?? OAuthScopes.Graph}\n" +
+                            $"Granted App Roles: {rolesList}\n" +
+                            $"Sender Mailbox: {senderMailbox}\n\n" +
+                            "No test email was sent. Ensure Exchange Online RBAC for Applications grants access to the sender mailbox.",
+                            "Microsoft Graph Connection Test", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    else
+                    {
+                        MessageBox.Show(
+                            $"OAuth 2.0 token acquired from Microsoft Entra ID, but 'Mail.Send' application permission was NOT found in the token.\n\n" +
+                            $"Granted App Roles: {rolesList}\n\n" +
+                            "Ask your M365 administrator to add Microsoft Graph Application permission 'Mail.Send' and grant Admin Consent.",
+                            "Microsoft Graph Permission Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    return;
+                }
+
+                // SMTP modes (SmtpBasic or SmtpOAuth2)
                 if (string.IsNullOrWhiteSpace(txtHost.Text))
                 {
                     MessageBox.Show("Please enter an SMTP Host.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -890,32 +1048,82 @@ namespace AutoEmailer
                     return;
                 }
 
-                using (var client = new MailKit.Net.Smtp.SmtpClient { Timeout = 15_000 })
+                var testConfig = new SmtpConfig
                 {
-                    client.ServerCertificateValidationCallback = SmtpCertValidator.Create(BuildTrustConfigFromForm());
-                    client.Connect(txtHost.Text.Trim(), port, chkUseSsl.Checked ? MailKit.Security.SecureSocketOptions.StartTls : MailKit.Security.SecureSocketOptions.Auto);
-                    if (!string.IsNullOrEmpty(txtUsername.Text) && !string.IsNullOrEmpty(txtPassword.Text))
-                    {
-                        client.Authenticate(txtUsername.Text, txtPassword.Text);
-                    }
-                    var caps = client.Capabilities;
-                    client.Disconnect(true);
+                    TransportMode = mode,
+                    Host = txtHost.Text.Trim(),
+                    Port = port,
+                    Username = txtUsername.Text.Trim(),
+                    Password = txtPassword.Text,
+                    UseSsl = mode == EmailTransportMode.SmtpOAuth2 ? true : chkUseSsl.Checked,
+                    CertTrustMode = (CertTrustMode)Math.Max(0, cmbCertMode.SelectedIndex),
+                    PinnedThumbprint = txtThumbprint.Text,
+                    OAuthTenantId = txtTenantId.Text.Trim(),
+                    OAuthClientId = txtClientId.Text.Trim(),
+                    OAuthClientSecret = txtClientSecret.Text
+                };
 
-                    string authStatus = (!string.IsNullOrEmpty(txtUsername.Text) && !string.IsNullOrEmpty(txtPassword.Text))
-                        ? $"Authenticated as: {txtUsername.Text}"
-                        : "Anonymous (Unauthenticated Port 25 Relay)";
+                if (mode == EmailTransportMode.SmtpOAuth2)
+                {
+                    if (string.IsNullOrWhiteSpace(testConfig.Username) ||
+                        string.IsNullOrWhiteSpace(testConfig.OAuthTenantId) ||
+                        string.IsNullOrWhiteSpace(testConfig.OAuthClientId) ||
+                        string.IsNullOrWhiteSpace(testConfig.OAuthClientSecret))
+                    {
+                        MessageBox.Show("SMTP AUTH with OAuth 2.0 requires SMTP Username, Tenant ID, Client ID, and Client Secret.",
+                            "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                }
+
+                using (var client = new MailKit.Net.Smtp.SmtpClient
+                {
+                    Timeout = 15_000,
+                    SslProtocols = MailKitSmtpTransport.AllowedTlsProtocols,
+                    ServerCertificateValidationCallback = SmtpCertValidator.Create(testConfig)
+                })
+                {
+                    var socketOption = MailKitSmtpTransport.ResolveSecureSocketOptions(testConfig);
+                    await client.ConnectAsync(testConfig.Host, testConfig.Port, socketOption);
+
+                    string authStatus;
+                    if (mode == EmailTransportMode.SmtpOAuth2)
+                    {
+                        string token = await _oauthTokenProvider.AcquireTokenAsync(
+                            testConfig.OAuthTenantId,
+                            testConfig.OAuthClientId,
+                            testConfig.OAuthClientSecret,
+                            OAuthScopes.Smtp);
+                        await client.AuthenticateAsync(new MailKit.Security.SaslMechanismOAuth2(testConfig.Username, token));
+                        authStatus = $"Authenticated via OAuth 2.0 (XOAUTH2) as: {testConfig.Username}";
+                    }
+                    else if (!string.IsNullOrEmpty(testConfig.Username) && !string.IsNullOrEmpty(testConfig.Password))
+                    {
+                        await client.AuthenticateAsync(testConfig.Username, testConfig.Password);
+                        authStatus = $"Authenticated (Basic Auth) as: {testConfig.Username}";
+                    }
+                    else
+                    {
+                        authStatus = "Anonymous (Unauthenticated Relay)";
+                    }
+
+                    var caps = client.Capabilities;
+                    await client.DisconnectAsync(true);
 
                     MessageBox.Show(
-                        $"Connection to {txtHost.Text.Trim()}:{port} was SUCCESSFUL!\n\n" +
+                        $"Connection to {testConfig.Host}:{testConfig.Port} ({socketOption}, TLS 1.2/1.3) was SUCCESSFUL!\n\n" +
                         $"Auth: {authStatus}\n" +
-                        $"Server Capabilities: {caps}\n\n" +
-                        "Note: If sending to external domains (e.g. Gmail, Outlook) via an anonymous relay, please ensure your mail server connector is authorized to relay to external domains.",
+                        $"Server Capabilities: {caps}",
                         "SMTP Connection Test", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Connection failed: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                btnTestConnection.Enabled = true;
             }
         }
 
@@ -1398,6 +1606,7 @@ namespace AutoEmailer
         private void WireUpDirtyTracking()
         {
             txtProfileId.TextChanged += MarkDirty;
+            cmbTransportMode.SelectedIndexChanged += MarkDirty;
             txtSubject.TextChanged += MarkDirty;
             txtFromName.TextChanged += MarkDirty;
             txtFromAddress.TextChanged += MarkDirty;
@@ -1409,6 +1618,10 @@ namespace AutoEmailer
             chkEnableEncryption.CheckedChanged += MarkDirty;
             cmbCertMode.SelectedIndexChanged += MarkDirty;
             txtThumbprint.TextChanged += MarkDirty;
+            txtTenantId.TextChanged += MarkDirty;
+            txtClientId.TextChanged += MarkDirty;
+            txtClientSecret.TextChanged += MarkDirty;
+            txtGraphSenderUser.TextChanged += MarkDirty;
             txtCC.TextChanged += MarkDirty;
             txtBCC.TextChanged += MarkDirty;
             txtStaticAttachment.TextChanged += MarkDirty;

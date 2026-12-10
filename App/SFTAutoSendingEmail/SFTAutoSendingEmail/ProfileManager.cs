@@ -48,6 +48,7 @@ namespace AutoEmailer
             {
                 throw new InvalidDataException($"Profile file '{_filePath}' deserialized to null.");
             }
+            UnprotectSecrets(profiles);
             return profiles;
         }
 
@@ -71,6 +72,8 @@ namespace AutoEmailer
 
                 profiles = JsonSerializer.Deserialize<List<RptProfile>>(json)
                     ?? throw new InvalidDataException($"Profile file '{_filePath}' deserialized to null.");
+
+                UnprotectSecrets(profiles);
             }
             catch (JsonException jex)
             {
@@ -88,7 +91,8 @@ namespace AutoEmailer
 
         /// <summary>
         /// Writes profiles.json atomically via a temp file + overwrite move so background workers
-        /// never read a partially written JSON file.
+        /// never read a partially written JSON file. Sensitive credentials are encrypted via DPAPI on disk
+        /// without mutating the caller's in-memory profile objects.
         /// </summary>
         public void SaveProfiles(List<RptProfile> profiles)
         {
@@ -98,7 +102,8 @@ namespace AutoEmailer
                 Directory.CreateDirectory(dir);
             }
 
-            var json = JsonSerializer.Serialize(profiles, new JsonSerializerOptions { WriteIndented = true });
+            var protectedCopy = CloneWithProtectedSecrets(profiles);
+            var json = JsonSerializer.Serialize(protectedCopy, new JsonSerializerOptions { WriteIndented = true });
             string tempPath = $"{_filePath}.tmp.{Guid.NewGuid():N}";
             try
             {
@@ -112,6 +117,41 @@ namespace AutoEmailer
                     try { File.Delete(tempPath); } catch { }
                 }
             }
+        }
+
+        private static void UnprotectSecrets(List<RptProfile> profiles)
+        {
+            foreach (var profile in profiles)
+            {
+                if (profile?.SmtpConfig == null) continue;
+                profile.SmtpConfig.Password = SecretProtector.Unprotect(profile.SmtpConfig.Password);
+                profile.SmtpConfig.OAuthClientSecret = SecretProtector.Unprotect(profile.SmtpConfig.OAuthClientSecret);
+            }
+        }
+
+        private static List<RptProfile> CloneWithProtectedSecrets(List<RptProfile> profiles)
+        {
+            var result = new List<RptProfile>(profiles.Count);
+            foreach (var p in profiles)
+            {
+                if (p == null) continue;
+                var smtpClone = p.SmtpConfig != null ? p.SmtpConfig.Clone() : new SmtpConfig();
+                smtpClone.Password = SecretProtector.Protect(smtpClone.Password);
+                smtpClone.OAuthClientSecret = SecretProtector.Protect(smtpClone.OAuthClientSecret);
+
+                result.Add(new RptProfile
+                {
+                    Id = p.Id,
+                    SmtpConfig = smtpClone,
+                    SubjectTemplate = p.SubjectTemplate,
+                    HtmlTemplate = p.HtmlTemplate,
+                    CC = p.CC,
+                    BCC = p.BCC,
+                    StaticAttachmentPath = p.StaticAttachmentPath,
+                    EnableEncryption = p.EnableEncryption
+                });
+            }
+            return result;
         }
     }
 }
