@@ -24,7 +24,7 @@ namespace AutoEmailer
         public ProfileManager(string? filePath = null)
         {
             _filePath = string.IsNullOrWhiteSpace(filePath)
-                ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "profiles.json")
+                ? AppPaths.ProfilesPath
                 : filePath;
         }
 

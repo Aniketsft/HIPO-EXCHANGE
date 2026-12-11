@@ -128,7 +128,7 @@ namespace AutoEmailer
         private string GetStagingDir() =>
             !string.IsNullOrWhiteSpace(_stagingFolderOverride)
                 ? _stagingFolderOverride
-                : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Staging");
+                : AppPaths.StagingDirectory;
 
         private async void OnMasterTimerElapsed(object? sender, ElapsedEventArgs e)
         {

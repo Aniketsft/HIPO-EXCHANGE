@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.DependencyInjection;
 using System.Linq;
 using System;
@@ -14,7 +15,8 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
-        // Centralized bootstrap of SQLite database, schema, WAL mode, and migrations
+        // Ensure shared data directory exists and bootstrap SQLite database, schema, and migrations
+        AppPaths.EnsureDataDirectoryExists();
         DatabaseManager.InitializeDatabase();
 
         if (args.Contains("--init-db-only"))
@@ -25,15 +27,23 @@ static class Program
 
         if (args.Contains("--service"))
         {
-            try
+            bool isWindowsService = WindowsServiceHelpers.IsWindowsService();
+
+            // For detached console/GUI launches, fail fast immediately if unlicensed.
+            // For installed Windows Services, connect cleanly to Windows SCM first so
+            // HipodocWorker holds locked LICENSE_INVALID standby without Error 1053 crash loops.
+            if (!isWindowsService)
             {
-                LicenseValidator.Validate();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"\n[FATAL ERROR] LICENSE VALIDATION FAILED: {ex.Message}");
-                Console.WriteLine("The application will now terminate.");
-                Environment.Exit(-1);
+                try
+                {
+                    LicenseValidator.Validate();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"\n[FATAL ERROR] LICENSE VALIDATION FAILED: {ex.Message}");
+                    Console.WriteLine("The application will now terminate.");
+                    Environment.Exit(-1);
+                }
             }
 
             using var mutex = new System.Threading.Mutex(false, @"Global\HIPODocs_Background_Worker_Mutex");

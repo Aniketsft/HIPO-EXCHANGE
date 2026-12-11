@@ -259,7 +259,7 @@ namespace AutoEmailer
             {
                 try
                 {
-                    string logDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
+                    string logDir = AppPaths.LogsDirectory;
                     if (!Directory.Exists(logDir)) Directory.CreateDirectory(logDir);
                     Process.Start(new ProcessStartInfo { FileName = logDir, UseShellExecute = true });
                 }
@@ -590,7 +590,7 @@ namespace AutoEmailer
         private void LoadLogDates()
         {
             cmbLogDates.Items.Clear();
-            string logDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
+            string logDir = AppPaths.LogsDirectory;
             if (Directory.Exists(logDir))
             {
                 var files = Directory.GetFiles(logDir, "log_*.json")
@@ -613,7 +613,7 @@ namespace AutoEmailer
         {
             if (cmbLogDates.SelectedItem == null) return;
             string dateStr = cmbLogDates.SelectedItem?.ToString() ?? "";
-            string logFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs", $"log_{dateStr}.json");
+            string logFile = Path.Combine(AppPaths.LogsDirectory, $"log_{dateStr}.json");
             
             if (File.Exists(logFile))
             {
@@ -1046,47 +1046,48 @@ namespace AutoEmailer
             }
 
             string pidInfo = workerPid > 0 ? $" [PID: {workerPid}]" : "";
+            string svcTag = WindowsServiceHelper.IsServiceInstalled() ? " [Windows Service]" : "";
 
             if (status == "STARTING")
             {
                 btnStart.Enabled = false;
                 btnStop.Enabled = false;
-                lblServiceStatus.Text = "⏳ STARTING ENGINE...";
+                lblServiceStatus.Text = $"⏳ STARTING ENGINE...{svcTag}";
                 lblServiceStatus.ForeColor = Color.DodgerBlue;
             }
             else if (status == "STOPPING")
             {
                 btnStart.Enabled = false;
                 btnStop.Enabled = false;
-                lblServiceStatus.Text = "⏳ STOPPING ENGINE...";
+                lblServiceStatus.Text = $"⏳ STOPPING ENGINE...{svcTag}";
                 lblServiceStatus.ForeColor = Color.DodgerBlue;
             }
             else if (status == "LICENSE_INVALID")
             {
                 btnStart.Enabled = false;
                 btnStop.Enabled = false;
-                lblServiceStatus.Text = "✖ BLOCKED - LICENSE INVALID";
+                lblServiceStatus.Text = $"✖ BLOCKED - LICENSE INVALID{svcTag}";
                 lblServiceStatus.ForeColor = Color.Crimson;
             }
             else if (isOffline)
             {
                 btnStart.Enabled = true;
                 btnStop.Enabled = false;
-                lblServiceStatus.Text = "○ SERVICE OFFLINE (Click Start to Launch)";
+                lblServiceStatus.Text = $"○ SERVICE OFFLINE (Click Start to Launch){svcTag}";
                 lblServiceStatus.ForeColor = Color.Crimson;
             }
             else if (string.Equals(status, "RUNNING", StringComparison.OrdinalIgnoreCase))
             {
                 btnStart.Enabled = false;
                 btnStop.Enabled = true;
-                lblServiceStatus.Text = $"● ENGINE RUNNING (Active Monitoring){pidInfo}";
+                lblServiceStatus.Text = $"● ENGINE RUNNING (Active Monitoring){svcTag}{pidInfo}";
                 lblServiceStatus.ForeColor = Color.ForestGreen;
             }
             else // STOPPED / STANDBY
             {
                 btnStart.Enabled = true;
                 btnStop.Enabled = false;
-                lblServiceStatus.Text = $"■ ENGINE STOPPED (Standby){pidInfo}";
+                lblServiceStatus.Text = $"■ ENGINE STOPPED (Standby){svcTag}{pidInfo}";
                 lblServiceStatus.ForeColor = Color.DarkOrange;
             }
         }
@@ -1172,21 +1173,36 @@ namespace AutoEmailer
 
             if (isOffline)
             {
-                try
+                if (WindowsServiceHelper.IsServiceInstalled())
                 {
-                    var psi = new System.Diagnostics.ProcessStartInfo
+                    if (!WindowsServiceHelper.TryStartService(TimeSpan.FromSeconds(15), out string svcErr))
                     {
-                        FileName = Application.ExecutablePath,
-                        Arguments = "--service",
-                        WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
-                        UseShellExecute = true,
-                        WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
-                    };
-                    System.Diagnostics.Process.Start(psi);
+                        LogMessage($"[Warning] Could not start HIPODocs Windows Service: {svcErr}");
+                        MessageBox.Show(
+                            $"The 'HIPODocs' Windows Service is currently stopped and could not be started automatically:\n\n{svcErr}\n\n" +
+                            "Please start the 'HIPODocs' service from Windows Services (services.msc) as Administrator. " +
+                            "Once running, it will start automatically on every server reboot.",
+                            "Windows Service Start Required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
                 }
-                catch (Exception ex)
+                else
                 {
-                    LogMessage($"[Warning] Failed to start background worker: {ex.Message}");
+                    try
+                    {
+                        var psi = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = Application.ExecutablePath,
+                            Arguments = "--service",
+                            WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
+                            UseShellExecute = true,
+                            WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
+                        };
+                        System.Diagnostics.Process.Start(psi);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogMessage($"[Warning] Failed to start background worker: {ex.Message}");
+                    }
                 }
             }
         }
@@ -1238,7 +1254,7 @@ namespace AutoEmailer
                     _lastLogStreamDate = dateStr;
                     _lastLogStreamCount = 0;
                 }
-                string logFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs", $"log_{dateStr}.json");
+                string logFile = Path.Combine(AppPaths.LogsDirectory, $"log_{dateStr}.json");
                 if (!File.Exists(logFile)) return;
 
                 string content;
@@ -1359,7 +1375,8 @@ namespace AutoEmailer
                             return;
                         }
 
-                        string target = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "license.key");
+                        AppPaths.EnsureDataDirectoryExists();
+                        string target = AppPaths.LicenseFilePath;
                         File.WriteAllText(target, token);
                         UpdateLicenseStatus();
 
@@ -1450,6 +1467,17 @@ namespace AutoEmailer
 
         private static void KillBackgroundWorkers()
         {
+            if (WindowsServiceHelper.IsServiceInstalled())
+            {
+                // Keep the installed Windows Service alive in locked standby instead of force-killing SCM host
+                try
+                {
+                    SystemStateManager.SetCommand("STOP");
+                }
+                catch { }
+                return;
+            }
+
             try
             {
                 SystemStateManager.SetCommand("KILL");

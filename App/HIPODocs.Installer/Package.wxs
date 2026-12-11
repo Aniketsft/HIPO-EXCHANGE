@@ -1,5 +1,6 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
 
   <Package Name="HIPO Docs"
            Manufacturer="HIPO"
@@ -44,7 +45,36 @@
       <ComponentGroupRef Id="AppFilesComponentGroup" />
       <ComponentRef Id="ApplicationShortcutComponent" />
       <ComponentRef Id="AppDataDirectoryComponent" />
+      <ComponentRef Id="WindowsServiceControlComponent" />
     </Feature>
+
+    <!-- Register & Start HIPODocs Windows Service (Automatic Delayed Start + 60s Crash Recovery) -->
+    <CustomAction Id="RegisterHIPODocsService"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="[System64Folder]sc.exe create HIPODocs binPath= &quot;\&quot;[INSTALLFOLDER]HIPODocs.exe\&quot; --service&quot; start= delayed-auto DisplayName= &quot;HIPO Docs Email Engine&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="ConfigureHIPODocsServiceRecovery"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="[System64Folder]sc.exe failure HIPODocs reset= 86400 actions= restart/60000/restart/60000/restart/60000"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="StartHIPODocsService"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="[System64Folder]sc.exe start HIPODocs"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="RegisterHIPODocsService" After="InstallFiles" Condition="NOT REMOVE" />
+      <Custom Action="ConfigureHIPODocsServiceRecovery" After="RegisterHIPODocsService" Condition="NOT REMOVE" />
+      <Custom Action="StartHIPODocsService" After="ConfigureHIPODocsServiceRecovery" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
 
     <!-- UI Definition -->
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
@@ -74,16 +104,35 @@
                      KeyPath="yes" />
     </Component>
 
-    <!-- Common App Data Directory for SQLite DB, logs, and license -->
+    <!-- Common App Data Directory for SQLite DB, profiles, logs, and license (shared by GUI and Windows Service) -->
     <Component Id="AppDataDirectoryComponent"
                Directory="AppDataFolder"
                Guid="8C3A7F2D-AF56-438D-C6B2-0987D5B32F44">
-      <CreateFolder />
+      <CreateFolder>
+        <util:PermissionEx User="Users" GenericAll="yes" />
+      </CreateFolder>
       <RegistryValue Root="HKLM"
                      Key="Software\HIPO\HIPODocs"
                      Name="DataDirectory"
                      Type="string"
                      Value="[AppDataFolder]"
+                     KeyPath="yes" />
+    </Component>
+
+    <!-- Gracefully stop & remove HIPODocs Windows Service on upgrade/uninstall -->
+    <Component Id="WindowsServiceControlComponent"
+               Directory="INSTALLFOLDER"
+               Guid="9D4B8A3E-B067-449E-D7C3-1098E6C43055">
+      <ServiceControl Id="ControlHIPODocsService"
+                      Name="HIPODocs"
+                      Stop="both"
+                      Remove="uninstall"
+                      Wait="yes" />
+      <RegistryValue Root="HKLM"
+                     Key="Software\HIPO\HIPODocs"
+                     Name="ServiceRegistered"
+                     Type="integer"
+                     Value="1"
                      KeyPath="yes" />
     </Component>
   </Fragment>

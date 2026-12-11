@@ -9,7 +9,7 @@ namespace AutoEmailer
         private static readonly object _initLock = new object();
         private static bool _isInitialized = false;
 
-        public static string DatabasePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "hipodoc.db");
+        public static string DatabasePath => AppPaths.DatabasePath;
         public static string ConnectionString => $"Data Source={DatabasePath};Mode=ReadWriteCreate;Cache=Shared;";
 
         public static void InitializeDatabase()

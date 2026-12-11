@@ -52,7 +52,10 @@ PGq7dL9KeeD5O/ChSRh7PPan64Ea6qmzXQIDAQAB
             return EmbeddedPublicKeyPem;
         }
 
-        public static LicenseValidationResult ValidateTokenString(string token, string? customPublicKeyPem = null)
+        public static LicenseValidationResult ValidateTokenString(
+            string token,
+            string? customPublicKeyPem = null,
+            DateTime? utcNowOverride = null)
         {
             if (string.IsNullOrWhiteSpace(token))
             {
@@ -152,8 +155,18 @@ PGq7dL9KeeD5O/ChSRh7PPan64Ea6qmzXQIDAQAB
                 }
                 details.ExpiryDate = expiry;
 
-                // Enforce Expiration in UTC
-                var now = DateTime.UtcNow;
+                // Enforce Expiration and Premature (clock backdated before issue date) in UTC
+                var now = utcNowOverride ?? DateTime.UtcNow;
+                if (details.IssuedAt != default && now < details.IssuedAt.AddHours(-2))
+                {
+                    return new LicenseValidationResult
+                    {
+                        State = LicenseState.Premature,
+                        Message = $"System clock ({now:yyyy-MM-dd HH:mm} UTC) is earlier than the license issue date ({details.IssuedAt:yyyy-MM-dd HH:mm} UTC). Please verify the server clock.",
+                        Details = details
+                    };
+                }
+
                 if (now > details.ExpiryDate)
                 {
                     return new LicenseValidationResult
@@ -193,8 +206,7 @@ PGq7dL9KeeD5O/ChSRh7PPan64Ea6qmzXQIDAQAB
                 };
             }
 
-            string basePath = AppDomain.CurrentDomain.BaseDirectory;
-            string licenseFile = Path.Combine(basePath, "license.key");
+            string licenseFile = ResolveLicenseFilePath();
 
             if (!File.Exists(licenseFile))
             {
@@ -223,6 +235,23 @@ PGq7dL9KeeD5O/ChSRh7PPan64Ea6qmzXQIDAQAB
                     Message = $"Error reading license file: {ex.Message}"
                 };
             }
+        }
+
+        public static string ResolveLicenseFilePath()
+        {
+            string primary = AppPaths.LicenseFilePath;
+            if (File.Exists(primary))
+                return primary;
+
+            // Backward compatibility: if installed under Program Files and an admin placed license.key next to the EXE
+            string legacy = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "license.key");
+            if (!string.Equals(Path.GetFullPath(primary), Path.GetFullPath(legacy), StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(legacy))
+            {
+                return legacy;
+            }
+
+            return primary;
         }
 
         /// <summary>

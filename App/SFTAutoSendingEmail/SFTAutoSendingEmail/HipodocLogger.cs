@@ -21,7 +21,7 @@ namespace AutoEmailer
     public static class HipodocLogger
     {
         private static readonly object _lock = new object();
-        private static string LogDirectory => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
+        private static string LogDirectory => AppPaths.LogsDirectory;
         private static DateTime _lastCleanup = DateTime.MinValue;
 
         public static void LogStage(

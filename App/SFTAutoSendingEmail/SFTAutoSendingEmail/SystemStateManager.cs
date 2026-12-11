@@ -1,4 +1,7 @@
 using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace AutoEmailer
@@ -152,51 +155,160 @@ namespace AutoEmailer
             return true;
         }
 
-        public static bool IsClockRollbackDetected(out string message)
+        private static readonly byte[] ClockAuditHmacKey =
+            SHA256.HashData(Encoding.UTF8.GetBytes(LicenseValidator.EmbeddedPublicKeyPem + "|HIPODocs.ClockAudit.v1"));
+
+        public static bool IsClockRollbackDetected(
+            out string message,
+            DateTime? utcNowOverride = null,
+            string? customConnectionString = null,
+            string? customMirrorPath = null)
         {
             message = "";
+            DateTime nowUtc = utcNowOverride ?? DateTime.UtcNow;
+            DateTime? maxRecordedUtc = null;
+
+            // 1. Read verified timestamp from SQLite LicenseAudit
             try
             {
-                InitializeDatabase();
-                using var connection = new SqliteConnection(GetConnectionString());
+                if (string.IsNullOrWhiteSpace(customConnectionString))
+                    InitializeDatabase();
+
+                using var connection = new SqliteConnection(customConnectionString ?? GetConnectionString());
                 connection.Open();
                 using var command = connection.CreateCommand();
                 command.CommandText = "SELECT Val FROM LicenseAudit WHERE Key = 'LastVerifiedUtc'";
                 var val = command.ExecuteScalar()?.ToString();
-                if (!string.IsNullOrEmpty(val) && DateTime.TryParse(val, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var lastUtc))
+                if (!string.IsNullOrEmpty(val) && DateTime.TryParse(
+                    val,
+                    null,
+                    System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                    out var dbUtc))
                 {
-                    if (DateTime.UtcNow < lastUtc.AddHours(-2))
-                    {
-                        message = $"System clock anomaly detected. Current time ({DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC) is earlier than previous verified run ({lastUtc:yyyy-MM-dd HH:mm} UTC). Please correct your system clock.";
-                        return true;
-                    }
+                    maxRecordedUtc = dbUtc;
                 }
             }
             catch
             {
-                // Fail-open on DB read error so transient lock doesn't terminate a valid licensed worker
+                // Continue to check mirrored watermark even if DB is temporarily unavailable or recreated
             }
+
+            // 2. Read verified timestamp from signed mirror file (survives hipodoc.db deletion)
+            string mirrorPath = string.IsNullOrWhiteSpace(customMirrorPath)
+                ? AppPaths.LicenseAuditMirrorPath
+                : customMirrorPath;
+
+            var mirroredUtc = ReadSignedClockMirror(mirrorPath);
+            if (mirroredUtc.HasValue && (!maxRecordedUtc.HasValue || mirroredUtc.Value > maxRecordedUtc.Value))
+            {
+                maxRecordedUtc = mirroredUtc.Value;
+            }
+
+            if (maxRecordedUtc.HasValue && nowUtc < maxRecordedUtc.Value.AddHours(-2))
+            {
+                message = $"System clock anomaly detected. Current time ({nowUtc:yyyy-MM-dd HH:mm} UTC) is earlier than previous verified run ({maxRecordedUtc.Value:yyyy-MM-dd HH:mm} UTC). Please correct your system clock.";
+                return true;
+            }
+
             return false;
         }
 
-        public static void RecordLicenseVerifiedTime()
+        public static void RecordLicenseVerifiedTime(
+            DateTime? utcNowOverride = null,
+            string? customConnectionString = null,
+            string? customMirrorPath = null)
         {
+            DateTime nowUtc = utcNowOverride ?? DateTime.UtcNow;
+            string iso = nowUtc.ToString("o");
+
             try
             {
-                InitializeDatabase();
-                using var connection = new SqliteConnection(GetConnectionString());
+                if (string.IsNullOrWhiteSpace(customConnectionString))
+                    InitializeDatabase();
+
+                using var connection = new SqliteConnection(customConnectionString ?? GetConnectionString());
                 connection.Open();
                 using var command = connection.CreateCommand();
                 command.CommandText = @"
                     INSERT INTO LicenseAudit (Key, Val) VALUES ('LastVerifiedUtc', @val)
                     ON CONFLICT(Key) DO UPDATE SET Val = @val;
                 ";
-                command.Parameters.AddWithValue("@val", DateTime.UtcNow.ToString("o"));
+                command.Parameters.AddWithValue("@val", iso);
                 command.ExecuteNonQuery();
             }
             catch
             {
             }
+
+            string mirrorPath = string.IsNullOrWhiteSpace(customMirrorPath)
+                ? AppPaths.LicenseAuditMirrorPath
+                : customMirrorPath;
+            WriteSignedClockMirror(mirrorPath, nowUtc);
+        }
+
+        private static void WriteSignedClockMirror(string mirrorPath, DateTime utcTime)
+        {
+            try
+            {
+                // Never regress the mirror timestamp backwards
+                var existing = ReadSignedClockMirror(mirrorPath);
+                if (existing.HasValue && existing.Value >= utcTime)
+                    return;
+
+                string? dir = Path.GetDirectoryName(mirrorPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+
+                string iso = utcTime.ToString("o");
+                string sig = ComputeClockHmac(iso);
+                File.WriteAllText(mirrorPath, $"{iso}|{sig}");
+            }
+            catch
+            {
+                // Non-fatal if read-only media
+            }
+        }
+
+        private static DateTime? ReadSignedClockMirror(string mirrorPath)
+        {
+            try
+            {
+                if (!File.Exists(mirrorPath)) return null;
+                string content = File.ReadAllText(mirrorPath).Trim();
+                int sep = content.IndexOf('|');
+                if (sep <= 0 || sep >= content.Length - 1) return null;
+
+                string iso = content.Substring(0, sep);
+                string sig = content.Substring(sep + 1);
+                string expected = ComputeClockHmac(iso);
+
+                if (!CryptographicOperations.FixedTimeEquals(
+                        Encoding.UTF8.GetBytes(sig),
+                        Encoding.UTF8.GetBytes(expected)))
+                {
+                    return null;
+                }
+
+                if (DateTime.TryParse(
+                    iso,
+                    null,
+                    System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                    out var parsed))
+                {
+                    return parsed;
+                }
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
+        private static string ComputeClockHmac(string payload)
+        {
+            using var hmac = new HMACSHA256(ClockAuditHmacKey);
+            byte[] hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(payload));
+            return Convert.ToHexString(hash);
         }
     }
 }
